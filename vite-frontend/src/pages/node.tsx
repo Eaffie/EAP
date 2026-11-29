@@ -206,6 +206,8 @@ export default function NodePage() {
   const [pointDomain, setPointDomain] = useState('');
   const [pointLoading, setPointLoading] = useState(false);
   const [pointSaving, setPointSaving] = useState(false);
+  // 「换 IP」:要改成的新 IP(默认填当前 IP;确认时先改节点 IP,再把域名 A 记录指过去)
+  const [pointNewIp, setPointNewIp] = useState('');
 
   // 这台机器当前用哪个 IP 对外:入口IP 取第一个(多 IP 时第一个才是主用),没填才退回服务器IP
   const nodePointIp = (node: Node | null): string => {
@@ -216,6 +218,7 @@ export default function NodePage() {
   const openPoint = async (node: Node) => {
     setPointNode(node);
     setPointDomain((node.domain || '').trim());
+    setPointNewIp(nodePointIp(node));
     setPointAccountId(null);
     setPointZones([]);
     setPointLoading(true);
@@ -261,19 +264,42 @@ export default function NodePage() {
     if (!pointAccountId) return toast.error('先选一个 Cloudflare 账号');
     const domain = pointDomain.trim();
     if (!domain || !domain.includes('.')) return toast.error('请填完整域名,如 hk.example.com');
-    const ip = nodePointIp(pointNode);
-    if (!ip) return toast.error('这台机器没填 IP,先去「编辑」里填服务器IP');
+    const oldIp = nodePointIp(pointNode);
+    const newIp = (pointNewIp || '').trim();
+    if (!newIp) return toast.error('请填新的 IP');
     setPointSaving(true);
     try {
-      const res = await pointDnsRecord(pointAccountId, domain, ip);
+      // ① IP 变了才改节点(填回原值 = 只重指 DNS,不动机器记录)
+      if (newIp !== oldIp) {
+        const upd = await updateNode({
+          id: pointNode.id,
+          name: pointNode.name,
+          ip: newIp,
+          serverIp: newIp,
+          domain: pointNode.domain || '',
+          portSta: pointNode.portSta,
+          portEnd: pointNode.portEnd,
+          http: pointNode.http,
+          tls: pointNode.tls,
+          socks: pointNode.socks,
+          ipv6Sub: pointNode.ipv6Sub,
+        } as any);
+        if (upd.code !== 0) {
+          toast.error(upd.msg || '改面板 IP 失败,没有动 DNS');
+          return;
+        }
+      }
+      // ② 再把域名 A 记录指到新 IP
+      const res = await pointDnsRecord(pointAccountId, domain, newIp);
       if (res.code === 0) {
-        toast.success(res.msg || `已把 ${domain} 指向 ${ip}`);
+        toast.success(`已换 IP:${oldIp || '(空)'} → ${newIp},${domain} 已指过去`);
         setPointNode(null);
+        loadNodes();
       } else {
-        toast.error(res.msg || '指向失败');
+        toast.error(newIp !== oldIp ? '面板 IP 已改,但 DNS 没改成功:' + (res.msg || '') : (res.msg || '改 DNS 失败'));
       }
     } catch (error) {
-      toast.error('指向失败');
+      toast.error('换 IP 失败');
     } finally {
       setPointSaving(false);
     }
@@ -1261,7 +1287,7 @@ export default function NodePage() {
                             >
                               <DropdownItem key="monitor" className="text-secondary">监控</DropdownItem>
                               <DropdownItem key="repush" className="text-warning">重推配置</DropdownItem>
-                              <DropdownItem key="point" className="text-primary">指向这台机器</DropdownItem>
+                              <DropdownItem key="point" className="text-primary">换 IP</DropdownItem>
                               <DropdownItem
                                 key="ipv6"
                                 className={node.ipv6Dual === 1 ? 'text-warning' : 'text-primary'}
@@ -1479,11 +1505,11 @@ export default function NodePage() {
                       size="sm"
                       variant="flat"
                       color="primary"
-                      title="指向这台机器"
+                      title="换 IP(改这台机器的 IP,并把域名 A 记录指过去)"
                       onPress={() => openPoint(node)}
                       className="min-h-7 h-7 px-2 text-xs"
                     >
-                      指向
+                      换IP
                     </Button>
                     {/* 清空:这台机器上所有线路/协议/公网转发服务一次清掉(不可恢复),
                         和实心红「删除」区分开 —— 空心 danger(flat),点了弹一次红色二次确认 */}
@@ -1855,9 +1881,9 @@ export default function NodePage() {
         <Modal isOpen={!!pointNode} onClose={() => setPointNode(null)} size="lg">
           <ModalContent>
             <ModalHeader className="flex flex-col gap-1">
-              <span>把域名指向「{pointNode?.name}」</span>
+              <span>换 IP - {pointNode?.name}</span>
               <span className="text-sm font-normal text-default-500">
-                目标 IP:<span className="font-mono">{nodePointIp(pointNode) || '这台机器没填 IP'}</span>
+                当前 IP:<span className="font-mono">{nodePointIp(pointNode) || '这台机器没填 IP'}</span>
               </span>
             </ModalHeader>
             <ModalBody className="space-y-3">
@@ -1870,6 +1896,13 @@ export default function NodePage() {
                 </div>
               ) : (
                 <>
+                  <Input
+                    label="新 IP"
+                    placeholder="1.2.3.4"
+                    value={pointNewIp}
+                    onValueChange={setPointNewIp}
+                    description="改这里 = 换 IP:先改面板里这台机器的 IP,再把域名 A 记录指过去。机器本身不用动。"
+                  />
                   <Select
                     label="Cloudflare 账号"
                     placeholder="选一个账号"
@@ -1904,7 +1937,7 @@ export default function NodePage() {
                     {(item: any) => <AutocompleteItem key={item.value}>{item.label}</AutocompleteItem>}
                   </Autocomplete>
                   <div className="text-xs text-default-500 bg-default-100 rounded-lg px-3 py-2">
-                    会把该域名的 <b>A 记录</b> 改成上面那个 IP:已经有这条记录就改内容,没有就新建一条。
+                    会把该域名的 <b>A 记录</b> 改成新 IP:已经有这条记录就改内容,没有就新建一条。
                     橙云代理会自动关闭 —— 节点端口不在 Cloudflare 的代理端口里,开着它客户端连不上。
                   </div>
                 </>
@@ -1920,7 +1953,7 @@ export default function NodePage() {
                 isLoading={pointSaving}
                 onPress={handlePointSave}
               >
-                确认指向
+                确认换 IP
               </Button>
             </ModalFooter>
           </ModalContent>
