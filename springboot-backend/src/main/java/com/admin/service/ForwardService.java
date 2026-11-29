@@ -92,6 +92,15 @@ public interface ForwardService extends IService<Forward> {
     R repushForward(Forward forward);
 
     /**
+     * 只关掉这条转发在节点上的服务,【不动数据库】。
+     *
+     * 和 deleteForward 的区别只有一个:删完库里的转发行还留着。
+     * 给「停服」用(停止服务 = 机器上端口全关,但面板里的线路/分配/转发一条不删,回来点一次
+     * 重推配置就能原样恢复)。下发的内容和 deleteForward 完全一样(含 GostDeleteFallback 的名字兜底)。
+     */
+    R deleteForwardServices(Forward forward);
+
+    /**
      * 指定用户建端口转发,并把建好的 Forward 放进 R.data 返回(合体面板 InboundService 用)。
      * 跳过自助权限校验(管理员代建),转发归属传入用户,便于按用户汇总流量/限速/到期。
      * @param forwardDto 转发数据(tunnelId/remoteAddr/inPort/speedId/expTime 等)

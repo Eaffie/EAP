@@ -86,6 +86,10 @@ const SLOW_PATHS = [
   '/node/install',
   '/node/enable-ipv6',
   '/node/disable-ipv6',
+  // 停服:一条条关转发,机器转发多的要几十秒;③ 还要等节点清空本机(约 2 秒后才动手)
+  '/node/stop',
+  // 节点自更新:机器自己下 30MB 二进制 + 校验 + 替换,后端最多等 150 秒
+  '/node/update-self',
   '/forward/create',
   '/forward/update',
   '/tunnel/diagnose',

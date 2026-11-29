@@ -831,6 +831,17 @@ public class WebSocketServer extends TextWebSocketHandler {
 
 
     public static GostDto send_msg(Long node_id, Object msg, String type) {
+        return send_msg(node_id, msg, type, 10);
+    }
+
+    /**
+     * 同上,但可以自己定等响应的秒数。
+     *
+     * 【为什么要有这个重载】节点自更新(UpdateSelf)要下载 30MB 的二进制、校验、替换之后才回话,
+     * 慢的机器上几十秒很正常;按默认 10 秒等,面板会先超时、把「等待响应超时」报给车主,
+     * 而节点其实已经更新成功了 —— 状态和提示对不上。别的命令一律走上面那个 10 秒的版本。
+     */
+    public static GostDto send_msg(Long node_id, Object msg, String type, int timeoutSeconds) {
         WebSocketSession nodeSession = nodeSessions.get(node_id);
 
         if (nodeSession == null) {
@@ -865,7 +876,7 @@ public class WebSocketServer extends TextWebSocketHandler {
             data.put("data", msg);
             data.put("requestId", requestId);
             sendToUser(nodeSession, data.toJSONString(), nodeSecret);
-            GostDto result = future.get(10, TimeUnit.SECONDS);
+            GostDto result = future.get(timeoutSeconds, TimeUnit.SECONDS);
             
             log.info("成功发送消息到节点 {} 并收到响应: {}", node_id, LogRedact.redact(result.getMsg()));
             return result;

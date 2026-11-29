@@ -1815,6 +1815,27 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
         return repush(forward, true);
     }
 
+    /**
+     * 只关掉节点上的服务,不删库(「停服」用,见 ForwardService 的说明)。
+     * 不读请求令牌(管理员身份由调用方保证),所以不看权限 —— 调用方是面板自己的运维动作。
+     */
+    @Override
+    public R deleteForwardServices(Forward forward) {
+        if (forward == null) {
+            return R.err("转发不存在");
+        }
+        Tunnel tunnel = validateTunnel(forward.getTunnelId());
+        if (tunnel == null) {
+            return R.err("隧道不存在");
+        }
+        UserTunnel userTunnel = getUserTunnel(forward.getUserId(), tunnel.getId().intValue());
+        NodeInfo nodeInfo = getRequiredNodes(tunnel);
+        if (nodeInfo.isHasError()) {
+            return R.err(nodeInfo.getErrorMessage());
+        }
+        return deleteGostServices(forward, tunnel, nodeInfo, userTunnel);
+    }
+
     private R repush(Forward forward, boolean repauseIfPaused) {
         Tunnel tunnel = validateTunnel(forward.getTunnelId());
         if (tunnel == null) {

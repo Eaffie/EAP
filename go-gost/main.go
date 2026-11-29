@@ -120,7 +120,11 @@ func main() {
 	logger.SetDefault(log)
 
 	// 1.2.7:新增 SetPanelAddr(面板地址跟随域名)—— 面板按这个版本号决定要不要下发
-	wsReporter := socket.StartWebSocketReporterWithConfig(config.Addr, config.Secret, config.Http, config.Tls, config.Socks, "1.2.7")
+	// 1.3.0:新增 UpdateSelf(节点自更新)/ SelfClean(停服清空本机)/ ReportNow(端口校验)。
+	//        从这一版起节点能自己升级,【1.3.0 是最后一个需要人工重装的版本】:
+	//        以后改节点端只要面板点「升级」,节点自己下载 3 秒后重启。
+	const agentVersion = "1.3.0"
+	wsReporter := socket.StartWebSocketReporterWithConfig(config.Addr, config.Secret, config.Http, config.Tls, config.Socks, agentVersion)
 	defer wsReporter.Stop()
 	service.SetHTTPReportURL(config.Addr, config.Secret)
 

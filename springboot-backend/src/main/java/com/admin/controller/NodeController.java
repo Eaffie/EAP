@@ -85,10 +85,31 @@ public class NodeController extends BaseController {
     @javax.annotation.Resource
     private com.admin.service.impl.NodePurgeService nodePurgeService;
 
+    @javax.annotation.Resource
+    private com.admin.service.impl.NodeAgentService nodeAgentService;
+
     /**
-     * 「清空」这台中转机:所有线路(直连/中转)、协议、公网转发服务全部清掉,
-     * 落地的 socks5 账号密码也从这台机器的 sing-box.json 里覆盖掉;node 行本身保留。
-     * 不可恢复(配置和分配都删了,只能重建),前端点之前会弹一次红色二次确认;机器离线直接拒绝。
+     * 「停服」三个档位(前端「停服」弹窗的三选一):
+     *   mode=stop 停止服务(保留全部数据,随时可恢复)—— 端口全关、协议全停,数据库一行不动
+     *   mode=node 清空本机(面板里线路保留)—— 再把机器上的 /etc/gost 整个删掉
+     *   mode=all  清空本机和面板全部数据(不可恢复)—— 再把面板里这台机器的线路/分配/转发/隧道删掉
+     * 三个档位都要求节点在线;节点端不认识清空命令的(1.2.7)只允许 stop。
+     */
+    @LogAnnotation
+    @RequireRole
+    @PostMapping("/stop")
+    public R stop(@RequestBody Map<String, Object> params) {
+        Object id = params == null ? null : params.get("nodeId");
+        if (id == null) {
+            return R.err("缺少节点");
+        }
+        Object mode = params.get("mode");
+        return nodePurgeService.stop(Long.valueOf(id.toString()), mode == null ? null : mode.toString());
+    }
+
+    /**
+     * 老接口保留:改造前的「清空」= 现在的 mode=all。
+     * 前端已经改成 /stop,但车主浏览器里可能还缓存着旧页面,别让它直接 404。
      */
     @LogAnnotation
     @RequireRole
@@ -96,6 +117,33 @@ public class NodeController extends BaseController {
     public R purge(@RequestBody Map<String, Object> params) {
         Object id = params == null ? null : params.get("nodeId");
         return id == null ? R.err("缺少节点") : nodePurgeService.purge(Long.valueOf(id.toString()));
+    }
+
+    /**
+     * 节点自更新:让机器自己去 release 下载新二进制、校验、替换,3 秒后重启。
+     * 要求节点在线,且节点端 >= 1.3.0(1.2.7 不认识这条命令,得先用安装命令重装一次)。
+     */
+    @LogAnnotation
+    @RequireRole
+    @PostMapping("/update-self")
+    public R updateSelf(@RequestBody Map<String, Object> params) {
+        Object id = params == null ? null : params.get("nodeId");
+        return id == null ? R.err("缺少节点") : nodeAgentService.updateSelf(Long.valueOf(id.toString()));
+    }
+
+    /**
+     * 面板认为的「节点端最新版本」:卡片上的版本号靠它决定灰 / 橙色 ↑。
+     * 只读接口,不碰任何数据。最新版本取不到时会回 BUILTIN(代码里写死的那个)。
+     */
+    @LogAnnotation
+    @RequireRole
+    @PostMapping("/agent-version")
+    public R agentVersion() {
+        java.util.Map<String, Object> data = new java.util.HashMap<>();
+        data.put("latest", com.admin.common.task.GostVersionService.latest());
+        data.put("source", com.admin.common.task.GostVersionService.source());
+        data.put("min", com.admin.service.impl.NodeAgentService.MIN_AGENT_VERSION);
+        return R.ok(data);
     }
 
 }

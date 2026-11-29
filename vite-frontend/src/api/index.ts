@@ -28,8 +28,15 @@ export const createNode = (data: any) => Network.post("/node/create", data);
 export const getNodeList = () => Network.post("/node/list");
 export const updateNode = (data: any) => Network.post("/node/update", data);
 export const deleteNode = (id: number) => Network.post("/node/delete", { id });
-// 「清空」:清掉这台机器上所有线路/协议/公网转发服务(不可恢复,node 记录保留)
+// 「停服」:mode = stop(只停服务,数据全留)/ node(再清空本机,面板数据留)/ all(两边都清,不可恢复)
+export const stopNode = (nodeId: number, mode: 'stop' | 'node' | 'all') =>
+  Network.post("/node/stop", { nodeId, mode });
+// 兼容老调用(改造前的「清空」就是 mode=all)
 export const purgeNode = (nodeId: number) => Network.post("/node/purge", { nodeId });
+// 节点自更新:机器自己下载 release 里的新二进制、校验、替换,3 秒后重启
+export const updateNodeSelf = (nodeId: number) => Network.post("/node/update-self", { nodeId });
+// 面板认为的节点端最新版本(卡片上版本号灰/橙的判断依据)
+export const getAgentVersion = () => Network.post("/node/agent-version");
 export const enableNodeIpv6 = (nodeId: number) => Network.post("/node/enable-ipv6", { nodeId });
 export const disableNodeIpv6 = (nodeId: number) => Network.post("/node/disable-ipv6", { nodeId });
 // 监控:转发机历史曲线

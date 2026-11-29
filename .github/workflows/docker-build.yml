@@ -74,7 +74,9 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v4
         with:
-          go-version: '1.21'
+          # 跟着 go-gost/go.mod 里的 go 指令走(现在是 1.23):
+          # 写死 '1.21' 的话,只要 go-gost 有改动这里就会在「go.mod requires go >= 1.23.0」上失败
+          go-version-file: go-gost/go.mod
 
       - name: Cache Go modules
         uses: actions/cache@v3

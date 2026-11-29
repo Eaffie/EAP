@@ -9,6 +9,7 @@ import { Switch } from "@heroui/switch";
 import { Autocomplete, AutocompleteItem } from "@heroui/autocomplete";
 import { Select, SelectItem } from "@heroui/select";
 import { Dropdown, DropdownTrigger, DropdownMenu, DropdownItem } from "@heroui/dropdown";
+import { RadioGroup, Radio } from "@heroui/radio";
 import { Spinner } from "@heroui/spinner";
 import { Alert } from "@heroui/alert";
 import { Progress } from "@heroui/progress";
@@ -31,7 +32,9 @@ import {
   enableNodeIpv6,
   disableNodeIpv6,
   deleteNode,
-  purgeNode,
+  stopNode,
+  updateNodeSelf,
+  getAgentVersion,
   getNodeInstallCommand,
   updateConfig,
   getInboundList,
@@ -115,11 +118,21 @@ export default function NodePage() {
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [nodeToDelete, setNodeToDelete] = useState<Node | null>(null);
-  // 「清空」:不可恢复的批量删除,点之前给一次普通二次确认(见 purgeTarget 那个弹窗)
-  const [purgeTarget, setPurgeTarget] = useState<Node | null>(null);
-  const [purgeLoading, setPurgeLoading] = useState(false);
-  // 每台机器上现有多少条线路(直连 / 中转),给清空确认弹窗报数用;从协议列表算
+  // 「停服」:三档从「随时可恢复」到「不可恢复」。stopTarget = 当前弹窗的机器,
+  // stopStep = 1 选档位 / 2 二次确认(②③ 会删东西,必须再确认一次)
+  const [stopTarget, setStopTarget] = useState<Node | null>(null);
+  const [stopMode, setStopMode] = useState<'stop' | 'node' | 'all'>('stop');
+  const [stopStep, setStopStep] = useState<1 | 2>(1);
+  const [stopLoading, setStopLoading] = useState(false);
+  // 每台机器上现有多少条线路(直连 / 中转),给停服确认弹窗报数用;从协议列表算
   const [lineCounts, setLineCounts] = useState<Record<number, { direct: number; relay: number }>>({});
+  // 面板认为的节点端最新版本(卡片上版本号要不要变橙、能不能点就靠它)
+  const [agentLatest, setAgentLatest] = useState('');
+  // 能「自更新」的最低节点端版本(低于它的机器点版本号只会提示要重装一次)
+  const [agentMin, setAgentMin] = useState('');
+  // 正在升级的机器 id(转圈) / 点了版本号待确认的机器
+  const [upgrading, setUpgrading] = useState<number | null>(null);
+  const [versionConfirm, setVersionConfirm] = useState<Node | null>(null);
   // 开启 / 关闭 IPv6 的确认框
   const [ipv6Confirm, setIpv6Confirm] = useState<{ node: Node; enable: boolean } | null>(null);
   const [ipv6Errors, setIpv6Errors] = useState<{ title: string; items: string[] } | null>(null);
@@ -177,9 +190,19 @@ export default function NodePage() {
       if (res.code === 0) {
         const okN = res.data?.forwardOk ?? res.data?.forwardTotal ?? 0;
         const badN = res.data?.forwardFail ?? 0;
-        if (badN > 0) {
+        // 端口校验结果:forwardVerified = 真在监听的条数(null = 老节点不支持,跳过校验),
+        // forwardMissing = 补推一次之后仍然没起来的端口
+        const verified = res.data?.forwardVerified;
+        const missing: number[] = Array.isArray(res.data?.forwardMissing) ? res.data.forwardMissing : [];
+        if (missing.length > 0) {
+          toast(`「${node.name}」推了 ${okN} 条,但有 ${missing.length} 条没建成:端口 ${missing.join('、')}。再点一次「重推」试试`,
+            { icon: '⚠️', duration: 12000 });
+        } else if (badN > 0) {
           toast(`已重推 ${okN} 条转发,${badN} 条失败(机器可能离线)`, { icon: '⚠️', duration: 8000 });
+        } else if (typeof verified === 'number') {
+          toast.success(`${verified} 条全部建成(端口逐个校验过)`);
         } else {
+          // 老节点(1.2.7)不认识回报命令:跳过校验,按老样子报条数
           toast.success(`已重推 ${okN} 条转发`);
         }
       } else {
@@ -312,12 +335,29 @@ export default function NodePage() {
 
   useEffect(() => {
     loadNodes();
+    loadAgentVersion();
     initWebSocket();
     
     return () => {
       closeWebSocket();
     };
   }, []);
+
+  /**
+   * 面板认为的「节点端最新版本」。拿不到就不提示升级(版本号仍是灰的,和以前一样只显示版本)。
+   * 后端读不到 GitHub 时会用 vite_config 里缓存的值,再没有才用代码里的兜底值。
+   */
+  const loadAgentVersion = async () => {
+    try {
+      const res: any = await getAgentVersion();
+      if (res.code === 0 && res.data) {
+        if (res.data.latest) setAgentLatest(String(res.data.latest));
+        if (res.data.min) setAgentMin(String(res.data.min));
+      }
+    } catch (error) {
+      // 拿不到就不显示升级入口,不影响页面
+    }
+  };
 
   // 加载转发机列表
   const loadNodes = async () => {
@@ -675,8 +715,8 @@ export default function NodePage() {
       case 'ipv6':
         setIpv6Confirm({ node, enable: node.ipv6Dual !== 1 });
         break;
-      case 'purge':
-        handlePurge(node);
+      case 'stop':
+        handleStop(node);
         break;
       case 'delete':
         handleDelete(node);
@@ -691,6 +731,65 @@ export default function NodePage() {
     const v = (node.version || '').trim();
     if (!v) return '未知';
     return v.startsWith('v') || v.startsWith('V') ? v : `v${v}`;
+  };
+
+  // 按 . 分段比版本(和后端 GostVersionService.compare 一个口径):a>b 返回正数
+  const compareVersion = (a: string, b: string): number => {
+    const x = (a || '').replace(/[^0-9.]/g, '').split('.');
+    const y = (b || '').replace(/[^0-9.]/g, '').split('.');
+    for (let i = 0; i < Math.max(x.length, y.length); i++) {
+      const p = Number.parseInt(x[i] || '0', 10) || 0;
+      const q = Number.parseInt(y[i] || '0', 10) || 0;
+      if (p !== q) return p - q;
+    }
+    return 0;
+  };
+
+  // 这台机器要不要提示升级:面板不知道最新版本(agentLatest 空)时一律不提示 ——
+  // 宁可少提示,也不能把「读不到 GitHub」变成一堆假的可升级按钮
+  const versionOutdated = (node: Node): boolean => {
+    const v = (node.version || '').trim();
+    if (!v || !agentLatest) return false;
+    return compareVersion(v, agentLatest) < 0;
+  };
+
+  // 这台机器能不能「自己升级」:1.3.0 起节点端才认识 UpdateSelf 命令。
+  // 低于这个版本的(比如现在的 1.2.7)点版本号只能提示「用安装命令重装一次」——
+  // 装到 1.3.0 以后就永远走升级按钮,不用再人工重装。
+  const canSelfUpdate = (node: Node): boolean => {
+    const v = (node.version || '').trim();
+    if (!v) return false;
+    const min = agentMin || agentLatest;
+    if (!min) return false;
+    return compareVersion(v, min) >= 0;
+  };
+
+  // 版本号小 Chip:最新 = 灰色不可点;旧 = 橙色带 ↑,点了弹确认去升级(节点端自更新)
+  const renderVersionChip = (node: Node) => {
+    const outdated = versionOutdated(node);
+    const busy = upgrading === node.id;
+    const selfUpdate = canSelfUpdate(node);
+    const hint = !outdated
+      ? (node.version
+        ? `节点端版本 ${versionText(node)}${agentLatest && compareVersion(node.version, agentLatest) >= 0 ? '(已是最新)' : ''}`
+        : '节点还没上报版本(离线或刚连上)')
+      : selfUpdate
+        ? `节点端 ${versionText(node)} 可以升级到 v${agentLatest}:点一下让这台机器自己下载新程序并重启(不用重装、不用 SSH)。\n升级期间这台机器上的线路会中断十几秒。`
+        : `节点端 ${versionText(node)} 太旧,不能自己升级(自更新要 ${agentMin || '1.3.0'} 及以上)。\n点这里看怎么重装一次(重装完以后就能在面板里一键升级了)。`;
+    return (
+      <Button
+        size="sm"
+        variant="flat"
+        color={outdated ? 'warning' : 'default'}
+        className="min-w-0 min-h-6 h-6 px-2 text-[11px] gap-0.5 tabular-nums"
+        isDisabled={!outdated || busy}
+        isLoading={busy}
+        title={hint}
+        onPress={() => { if (outdated && !busy) setVersionConfirm(node); }}
+      >
+        {versionText(node)}{outdated ? <span className="text-[10px] leading-none">↑</span> : null}
+      </Button>
+    );
   };
 
   // 速度 / 流量渲染成「数字 + 单位」两段:数字定宽右对齐、单位定宽左对齐,
@@ -856,43 +955,87 @@ export default function NodePage() {
     }
   };
 
-  // 清空这台机器:不可恢复 —— 先弹红色二次确认,确认后才真的调接口
-  const handlePurge = (node: Node) => {
-    setPurgeTarget(node);
+  // 「停服」:三个档位。点按钮先选档位(第 1 步),再二次确认(第 2 步)才真的调接口
+  const handleStop = (node: Node) => {
+    setStopTarget(node);
+    setStopMode('stop');
+    setStopStep(1);
   };
 
-  const confirmPurge = async () => {
-    const node = purgeTarget;
-    if (!node || purgeLoading) return;
+  const stopModeLabel = (mode: 'stop' | 'node' | 'all'): string =>
+    mode === 'stop' ? '停止服务' : mode === 'node' ? '清空本机数据' : '清空本机和面板全部数据';
 
-    setPurgeLoading(true);
+  const confirmStop = async () => {
+    const node = stopTarget;
+    if (!node || stopLoading) return;
+
+    setStopLoading(true);
     try {
-      const res: any = await purgeNode(node.id);
+      const res: any = await stopNode(node.id, stopMode);
       if (res.code === 0) {
         const d = res.data || {};
-        const parts = [
-          `协议 ${d.inboundDeleted ?? 0} 条`,
-          `分配 ${d.inboundUserDeleted ?? 0} 条`,
-          `线路 ${d.inboundLineDeleted ?? 0} 条`,
-          `转发 ${d.forwardDeleted ?? 0} 条`,
-        ];
-        const bad = Number(d.forwardFailed ?? 0);
-        const errs: string[] = Array.isArray(d.errors) ? d.errors : [];
-        if (bad > 0 || errs.length) {
-          toast(`「${node.name}」已清空(${parts.join('、')}),但有 ${bad + errs.length} 项没做成,建议再点一次或看面板日志`,
-            { icon: '⚠️', duration: 10000 });
+        if (stopMode === 'stop') {
+          const bad = Number(d.forwardFailed ?? 0);
+          if (bad > 0) {
+            toast(`「${node.name}」已停止服务,但有 ${bad} 条转发没关掉(见面板日志),建议再点一次`, { icon: '⚠️', duration: 8000 });
+          } else {
+            toast.success(`「${node.name}」已停止服务:关了 ${d.forwardClosed ?? 0} 条转发、协议已停;面板数据一条没删,点「重推」就能恢复`);
+          }
+        } else if (stopMode === 'node') {
+          toast.success(`「${node.name}」本机数据已清空(/etc/gost 已删除),面板里的线路/分配/转发全部保留,可以直接迁到新机器`);
         } else {
-          toast.success(`「${node.name}」已清空:${parts.join('、')}`);
+          const parts = [
+            `协议 ${d.inboundDeleted ?? 0} 条`,
+            `分配 ${d.inboundUserDeleted ?? 0} 条`,
+            `线路 ${d.inboundLineDeleted ?? 0} 条`,
+            `转发 ${d.forwardDeleted ?? 0} 条`,
+            `隧道 ${d.tunnelDeleted ?? 0} 条`,
+          ];
+          const errs: string[] = Array.isArray(d.errors) ? d.errors : [];
+          if (errs.length) {
+            toast(`「${node.name}」已清空(本机 + 面板:${parts.join('、')}),但有 ${errs.length} 项没做成,看面板日志`,
+              { icon: '⚠️', duration: 10000 });
+          } else {
+            toast.success(`「${node.name}」已清空(本机 + 面板:${parts.join('、')})`);
+          }
         }
-        setPurgeTarget(null);
+        setStopTarget(null);
+        setStopStep(1);
         loadNodes();
       } else {
-        toast.error(res.msg || '清空失败');
+        toast.error(res.msg || '停服失败');
       }
     } catch (error) {
       toast.error('网络错误,请刷新页面确认这台机器当前还剩什么');
     } finally {
-      setPurgeLoading(false);
+      setStopLoading(false);
+    }
+  };
+
+  // 点橙色的版本号:确认后让节点自己升级(UpdateSelf)
+  const confirmUpgrade = async () => {
+    const node = versionConfirm;
+    if (!node || upgrading === node.id) return;
+
+    setUpgrading(node.id);
+    try {
+      const res: any = await updateNodeSelf(node.id);
+      if (res.code === 0) {
+        const to = res.data?.to ? `v${res.data.to}` : '新版本';
+        toast.success(`「${node.name}」正在升级到 ${to}:机器自己下载并重启,约 10~30 秒后自动上线`, { duration: 8000 });
+        setVersionConfirm(null);
+        // 节点重启 + 重连 + 新版重新上报要几秒,8 秒后刷新列表看版本号
+        setTimeout(() => {
+          loadNodes();
+          setUpgrading(null);
+        }, 8000);
+      } else {
+        toast.error(res.msg || '升级失败');
+        setUpgrading(null);
+      }
+    } catch (error) {
+      toast.error('升级请求失败');
+      setUpgrading(null);
     }
   };
 
@@ -1248,7 +1391,10 @@ export default function NodePage() {
                       <td className="px-3 py-2 whitespace-nowrap text-right">{sizeCell(sys ? formatSpeed(sys.downloadSpeed) : '-')}</td>
                       <td className="px-3 py-2 whitespace-nowrap text-right">{sizeCell(sys ? formatTraffic(sys.uploadTraffic) : '-')}</td>
                       <td className="px-3 py-2 whitespace-nowrap text-right">{sizeCell(sys ? formatTraffic(sys.downloadTraffic) : '-')}</td>
-                      <td className="px-3 py-2 whitespace-nowrap text-xs font-mono">{node.version || '未知'}</td>
+                      <td className="px-3 py-2 whitespace-nowrap text-xs font-mono">
+                        {/* 和卡片一样:旧版本是一颗橙色可点的升级按钮 */}
+                        {renderVersionChip(node)}
+                      </td>
                       <td className="px-3 py-2 whitespace-nowrap">
                         <span className="flex items-center justify-end gap-1">
                           {/* 用最多的两个直接摆出来,其余收进「⋯」 */}
@@ -1295,8 +1441,8 @@ export default function NodePage() {
                               >
                                 {node.ipv6Dual === 1 ? '关闭 IPv6' : '开启 IPv6'}
                               </DropdownItem>
-                              {/* 清空:清掉这台机器上所有线路/协议/公网转发服务(不可恢复),排在删除前面 */}
-                              <DropdownItem key="purge" className="text-danger">清空</DropdownItem>
+                              {/* 停服:三个档位(只停服务 / 清空本机 / 连面板一起清),排在删除前面 */}
+                              <DropdownItem key="stop" className="text-warning">停服</DropdownItem>
                               <DropdownItem key="delete" color="danger" className="text-danger">删除</DropdownItem>
                             </DropdownMenu>
                           </Dropdown>
@@ -1352,8 +1498,8 @@ export default function NodePage() {
                         >
                           IPv6<span className="text-[9px] leading-none">{v6on ? '●' : '○'}</span>
                         </Button>
-                        {/* 版本跟状态放一起,不抢视觉 */}
-                        <span className="text-[11px] text-default-500 tabular-nums">{versionText(node)}</span>
+                        {/* 版本号也挪到这一行:旧版本是橙色可点的升级按钮(节点端自更新),最新就是灰色小 Chip */}
+                        {renderVersionChip(node)}
                       </div>
                       {/* 有没有 IPv6 只按「有没有地址」显示:有就摆地址,没有就「v6 无」;
                           双栈开没开只看上面那个 Chip 的 ●/○ */}
@@ -1451,8 +1597,8 @@ export default function NodePage() {
                     </span>
                   </div>
 
-                  {/* 操作按钮:7 个动作两行四列(安装/编辑/监控/重推 → 指向/清空/删除)。
-                      「清空」和「删除」同一行、紧挨着(清空在前),「删除」始终最后一个,
+                  {/* 操作按钮:7 个动作两行四列(安装/编辑/监控/重推 → 换IP/停服/删除)。
+                      「停服」和「删除」同一行、紧挨着(停服在前),「删除」始终最后一个,
                       不会再有「删除」独占一行。四列正好把卡片右边的空白用上。
                       按钮宽各自按两字文字自适应(w-fit 的网格),不加 flex-1 —— 卡片因此能变窄、一行多排一台 */}
                   <div className="grid w-fit grid-cols-4 gap-1.5">
@@ -1511,17 +1657,17 @@ export default function NodePage() {
                     >
                       换IP
                     </Button>
-                    {/* 清空:这台机器上所有线路/协议/公网转发服务一次清掉(不可恢复),
-                        和实心红「删除」区分开 —— 空心 danger(flat),点了弹一次红色二次确认 */}
+                    {/* 停服:三个档位(停服务 / 清空本机 / 连面板一起清),和实心红「删除」区分开 ——
+                        空心 warning(flat),点了先选档位再二次确认 */}
                     <Button
                       size="sm"
                       variant="flat"
-                      color="danger"
-                      title="清空这台机器的所有线路和服务"
-                      onPress={() => handlePurge(node)}
+                      color="warning"
+                      title="停服(可选:只关端口 / 清空本机 / 连面板数据一起清)"
+                      onPress={() => handleStop(node)}
                       className="min-h-7 h-7 px-2 text-xs"
                     >
-                      清空
+                      停服
                     </Button>
                     <Button
                       size="sm"
@@ -1819,58 +1965,190 @@ export default function NodePage() {
           </ModalContent>
         </Modal>
 
-        {/* 「清空」确认:不可恢复,红色警告 + 普通二次确认 */}
+        {/* 「停服」:第一步选档位,第二步二次确认(②③ 会删东西,③ 不可恢复要红字警告) */}
         <Modal
-          isOpen={!!purgeTarget}
-          onClose={() => { if (!purgeLoading) setPurgeTarget(null); }}
+          isOpen={!!stopTarget}
+          onClose={() => { if (!stopLoading) { setStopTarget(null); setStopStep(1); } }}
           size="lg"
           backdrop="blur"
           placement="center"
-          isDismissable={!purgeLoading}
+          isDismissable={!stopLoading}
         >
           <ModalContent>
             <ModalHeader className="flex flex-col gap-1">
-              <h2 className="text-xl font-bold text-danger">清空「{purgeTarget?.name}」</h2>
-              <span className="text-sm font-normal text-default-500">
-                这台机器上所有线路和服务会被一次清掉,清完它不再对外提供任何服务。
-              </span>
+              <h2 className={`text-xl font-bold ${stopStep === 2 && stopMode === 'all' ? 'text-danger' : ''}`}>
+                {stopStep === 1 ? '这台机器要做什么？' : `确认:${stopModeLabel(stopMode)}`}
+              </h2>
+              <span className="text-sm font-normal text-default-500">「{stopTarget?.name}」</span>
             </ModalHeader>
             <ModalBody className="space-y-3">
-              <div className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2.5">
-                <div className="text-sm font-semibold text-danger">确定要清空吗?会发生:</div>
-                <ul className="mt-1.5 list-disc space-y-1 pl-5 text-xs text-danger leading-relaxed">
-                  <li>
-                    这台机器上<span className="font-semibold">所有线路(
-                      {purgeTarget && lineCounts[purgeTarget.id]
-                        ? `${lineCounts[purgeTarget.id].direct} 条直连 / ${lineCounts[purgeTarget.id].relay} 条中转`
-                        : '直连 + 中转'})</span>会被删除
-                  </li>
-                  <li>所有<span className="font-semibold">公网转发端口会关闭</span></li>
-                  <li>
-                    所有客户会<span className="font-semibold">立即断线,且不可恢复</span>
-                    (配置和分配都删了,只能重建)
-                  </li>
-                  <li><span className="font-semibold">落地信息会从这台机器上被清除</span>(socks5 账号密码一并抹掉)</li>
-                </ul>
-              </div>
-              {purgeTarget && purgeTarget.connectionStatus !== 'online' && (
-                <div className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
-                  面板现在显示这台机器<span className="font-semibold">离线</span>。清空要求机器真的连着面板,
-                  离线会被直接拒绝 —— 点确定前先确认它已经上线。
-                </div>
+              {stopStep === 1 ? (
+                <RadioGroup
+                  value={stopMode}
+                  onValueChange={(v: string) => setStopMode(v as 'stop' | 'node' | 'all')}
+                  classNames={{ wrapper: 'gap-3' }}
+                >
+                  <Radio value="stop">
+                    <div className="ml-1">
+                      <div className="text-sm font-medium">① 停止服务 <span className="font-normal text-default-500">(保留全部数据,随时可恢复)</span></div>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-default-500 leading-relaxed">
+                        <li>端口全关、协议全停,客户断线</li>
+                        <li>/etc/gost 里的配置、面板里的线路/分配/转发 <b>全部保留</b></li>
+                        <li>恢复方式:回来后点「重推配置」即可</li>
+                      </ul>
+                    </div>
+                  </Radio>
+                  <Radio value="node">
+                    <div className="ml-1">
+                      <div className="text-sm font-medium">② 清空本机数据 <span className="font-normal text-default-500">(面板里线路保留)</span></div>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-default-500 leading-relaxed">
+                        <li>在①的基础上,把机器上 <code className="font-mono">/etc/gost</code> 整个删掉</li>
+                        <li>所有协议、落地账号密码、转发服务、节点 secret、二进制、systemd 单元一起没</li>
+                        <li>面板里的线路/分配/转发全部保留,可以直接迁给新机器</li>
+                      </ul>
+                    </div>
+                  </Radio>
+                  <Radio value="all">
+                    <div className="ml-1">
+                      <div className="text-sm font-medium text-danger">③ 清空本机和面板全部数据 <span className="font-normal">(不可恢复)</span></div>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-danger/90 leading-relaxed">
+                        <li>在②的基础上,把面板里这台机器的线路 / 分配 / 转发 / 隧道全部删除</li>
+                        <li>落地(landing)表不动,别的机器照常使用</li>
+                        <li><b>不可恢复</b>:线路参数和分配都删了,只能重新搭建</li>
+                      </ul>
+                    </div>
+                  </Radio>
+                </RadioGroup>
+              ) : (
+                <>
+                  <div className={`rounded-lg border px-3 py-2.5 ${stopMode === 'all'
+                    ? 'border-danger/40 bg-danger/10'
+                    : 'border-warning/40 bg-warning/10'}`}>
+                    <div className={`text-sm font-semibold ${stopMode === 'all' ? 'text-danger' : 'text-warning'}`}>
+                      {stopMode === 'all' ? '不可恢复,确定要清空吗?会发生:' : '确定要执行吗?会发生:'}
+                    </div>
+                    <ul className={`mt-1.5 list-disc space-y-1 pl-5 text-xs leading-relaxed ${stopMode === 'all' ? 'text-danger' : 'text-default-600'}`}>
+                      {stopTarget && (
+                        <li>
+                          这台机器上的 <b>{lineCounts[stopTarget.id]
+                            ? `${lineCounts[stopTarget.id].direct} 条直连 / ${lineCounts[stopTarget.id].relay} 条中转`
+                            : '直连 + 中转'}</b> 线路,客户会<b>立即断线</b>
+                        </li>
+                      )}
+                      <li>所有<b>公网转发端口会关闭</b>、协议(sing-box)全部停掉</li>
+                      {stopMode === 'stop' && (
+                        <li>面板里的线路/分配/转发 <b>一条不删</b>;机器上 /etc/gost 也原样保留 —— 点「重推配置」就能恢复</li>
+                      )}
+                      {(stopMode === 'node' || stopMode === 'all') && (
+                        <li>
+                          机器上 <code className="font-mono">/etc/gost</code> 整个删除:协议、落地账号密码、
+                          转发服务、节点 secret、gost/sing-box 二进制、systemd 单元
+                        </li>
+                      )}
+                      {stopMode === 'node' && (
+                        <li>面板里的线路/分配/转发 <b>全部保留</b>,可以直接迁到新机器</li>
+                      )}
+                      {stopMode === 'all' && (
+                        <>
+                          <li>
+                            面板里这台机器的 <b>线路 / 分配 / 转发 / 隧道全部删除</b>
+                            (落地表不动)
+                          </li>
+                          <li className="font-semibold">清空后无法恢复,只能给新机器重新搭建线路</li>
+                        </>
+                      )}
+                    </ul>
+                  </div>
+                  {stopTarget && stopTarget.connectionStatus !== 'online' && (
+                    <div className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
+                      面板现在显示这台机器<span className="font-semibold">离线</span>。停服要求机器真的连着面板,
+                      离线会被直接拒绝 —— 点确认前先确认它已经上线。
+                    </div>
+                  )}
+                </>
               )}
             </ModalBody>
             <ModalFooter>
-              <Button variant="light" onPress={() => setPurgeTarget(null)} isDisabled={purgeLoading}>
-                取消
+              {stopStep === 1 ? (
+                <>
+                  <Button variant="light" onPress={() => setStopTarget(null)}>取消</Button>
+                  <Button color={stopMode === 'all' ? 'danger' : 'warning'} onPress={() => setStopStep(2)}>
+                    下一步
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button variant="light" onPress={() => setStopStep(1)} isDisabled={stopLoading}>
+                    上一步
+                  </Button>
+                  <Button
+                    color={stopMode === 'all' ? 'danger' : 'warning'}
+                    onPress={confirmStop}
+                    isLoading={stopLoading}
+                  >
+                    {stopLoading ? '执行中...'
+                      : stopMode === 'all' ? '确认清空(不可恢复)'
+                        : stopMode === 'node' ? '确认清空本机' : '确认停服'}
+                  </Button>
+                </>
+              )}
+            </ModalFooter>
+          </ModalContent>
+        </Modal>
+
+        {/* 节点端升级确认:机器自己下载新二进制 → 校验 → 备份 → 替换 → 重启 */}
+        <Modal
+          isOpen={!!versionConfirm}
+          onClose={() => { if (!versionConfirm || upgrading !== versionConfirm.id) setVersionConfirm(null); }}
+          size="md"
+          backdrop="blur"
+          placement="center"
+          isDismissable={upgrading === null}
+        >
+          <ModalContent>
+            <ModalHeader className="flex flex-col gap-1">
+              <h2 className="text-lg font-bold">
+                {versionConfirm && !canSelfUpdate(versionConfirm) ? '这台机器的节点端太旧' : '升级节点端'}
+              </h2>
+              <span className="text-sm font-normal text-default-500">「{versionConfirm?.name}」</span>
+            </ModalHeader>
+            <ModalBody className="space-y-2 text-sm">
+              <div className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning leading-relaxed">
+                {versionText(versionConfirm || ({} as Node))} → <b>v{agentLatest}</b>
+              </div>
+              {versionConfirm && !canSelfUpdate(versionConfirm) ? (
+                <ul className="list-disc space-y-1 pl-5 text-xs text-default-600 leading-relaxed">
+                  <li>
+                    自更新要节点端 <b>{agentMin || '1.3.0'}</b> 及以上,这台机器上的还是 {versionText(versionConfirm)} ——
+                    它不认识升级命令,只能在机器上跑一次安装命令。
+                  </li>
+                  <li>
+                    做法:点这台机器的<b>「安装」</b>按钮复制安装命令,SSH 上去粘一下回车即可。
+                    会重新下载当前最新的节点端(线路会中断约 1 分钟),装完就是 v{agentLatest}。
+                  </li>
+                  <li><b>这是最后一次需要重装</b>:装到 {agentMin || '1.3.0'} 以后,以后再升级都是点这个橙色版本号。</li>
+                </ul>
+              ) : (
+                <ul className="list-disc space-y-1 pl-5 text-xs text-default-600 leading-relaxed">
+                  <li>机器自己下载新程序(release 里的 gost),校验通过后备份旧程序再替换</li>
+                  <li>节点进程重启一次,这台机器上的线路会<b>中断约 10~30 秒</b>(机器本身不重启)</li>
+                  <li>下载或校验失败会保留旧程序,什么都不变;升级后版本号会变成 v{agentLatest}</li>
+                </ul>
+              )}
+            </ModalBody>
+            <ModalFooter>
+              <Button variant="light" onPress={() => setVersionConfirm(null)} isDisabled={!!versionConfirm && upgrading === versionConfirm.id}>
+                {versionConfirm && !canSelfUpdate(versionConfirm) ? '知道了' : '取消'}
               </Button>
-              <Button
-                color="danger"
-                onPress={confirmPurge}
-                isLoading={purgeLoading}
-              >
-                {purgeLoading ? '清空中...' : '确认清空'}
-              </Button>
+              {versionConfirm && canSelfUpdate(versionConfirm) && (
+                <Button
+                  color="warning"
+                  onPress={confirmUpgrade}
+                  isLoading={upgrading === versionConfirm.id}
+                >
+                  立即升级
+                </Button>
+              )}
             </ModalFooter>
           </ModalContent>
         </Modal>

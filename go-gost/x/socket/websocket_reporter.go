@@ -342,7 +342,9 @@ func (w *WebSocketReporter) collectSystemInfo() SystemInfo {
 		SingboxInstallErr: singboxLastInstallErr(),
 		Probe:             takeProbeReport(),
 		IPv6Addrs:         collectGlobalIPv6(),
-		Caps:              []string{"listen_switch"},
+		// listen_switch:认 SwitchServiceAddr(IPv6 双栈);1.3.0 起再加三条:
+		// self_update(自更新)、self_clean(停服清空本机)、report_now(端口校验)
+		Caps: []string{"listen_switch", "self_update", "self_clean", "report_now"},
 	}
 }
 
@@ -669,14 +671,41 @@ func (w *WebSocketReporter) routeCommand(cmd CommandMessage) {
 		response.Type = "TestOutboundResponse"
 		response.Data = testResult
 
+	// 节点自更新(面板下发新二进制地址 → 下载校验备份替换 → 退出由 systemd 拉起)
+	case "UpdateSelf":
+		var updateMsg string
+		updateMsg, err = w.handleUpdateSelf(cmd.Data)
+		response.Type = "UpdateSelfResponse"
+		if err == nil {
+			response.Message = updateMsg
+		}
+
+	// 停服三选项的②③:清空本机(先 disable gost、删单元,再删 /etc/gost,最后退出)
+	case "SelfClean":
+		var cleanMsg string
+		cleanMsg, err = w.handleSelfClean(cmd.Data)
+		response.Type = "SelfCleanResponse"
+		if err == nil {
+			response.Message = cleanMsg
+		}
+
+	// 端口校验:立刻回报一次系统信息 + gost 服务清单 + sing-box 入站数(纯读)
+	case "ReportNow":
+		var report map[string]interface{}
+		report, err = w.handleReportNow(cmd.Data)
+		response.Type = "ReportNowResponse"
+		response.Data = report
+
 	default:
 		err = fmt.Errorf("未知命令类型: %s", cmd.Type)
 		response.Type = "UnknownCommandResponse"
 	}
 
 	// 只读命令不改 gost 配置,不必重写 gost.json
-	// (SetPanelAddr 改的是 config.json 里的面板地址,和 gost.json 无关)
-	readOnly := cmd.Type == "TcpPing" || cmd.Type == "SetProbes" || cmd.Type == "SetPanelAddr"
+	// (SetPanelAddr 改的是 config.json 里的面板地址,和 gost.json 无关;
+	//  UpdateSelf/SelfClean 一个是换程序、一个是删目录,ReportNow 纯读 —— 都不能再写 gost.json)
+	readOnly := cmd.Type == "TcpPing" || cmd.Type == "SetProbes" || cmd.Type == "SetPanelAddr" ||
+		cmd.Type == "UpdateSelf" || cmd.Type == "SelfClean" || cmd.Type == "ReportNow"
 
 	// 发送响应
 	if err != nil {

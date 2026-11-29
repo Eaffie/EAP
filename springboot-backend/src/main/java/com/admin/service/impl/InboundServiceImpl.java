@@ -53,6 +53,8 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
     private static final int TUNNEL_TYPE_PORT_FORWARD = 1;
     private static final int SINGBOX_LISTEN_BASE = 40000;
+    /** 转发的「暂停」状态值(和 ForwardServiceImpl 的 FORWARD_STATUS_PAUSED 一致) */
+    private static final int FORWARD_STATUS_PAUSED = 0;
 
     @Autowired
     private InboundUserMapper inboundUserMapper;
@@ -76,6 +78,10 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
     private com.admin.mapper.InboundLineMapper inboundLineMapper;
     @Autowired
     private com.admin.service.LandingService landingService;
+    /** 这台机器上的节点程序:推配置后要它立刻回报一次端口清单(见 pushNodeConfig 的校验) */
+    @Autowired
+    private NodeAgentService nodeAgentService;
+
     /** 车友节点名(只进该车友订阅);表没建成时 load 返回空,订阅照旧 */
     @Autowired
     private com.admin.common.task.UserNodeNameStore nodeNameStore;
@@ -93,6 +99,14 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
      *
      * 【失败怎么算】sing-box 推失败直接整体失败(节点多半不通,转发也不用试了);
      * 转发是逐条推的,单条失败只计数,不影响整体返回,有问题的转发按 ForwardService 原有的规则标 -1。
+     *
+     * 【端口校验(1.3.0 起)】「已重推 12 条」不等于「机器上真的开了 12 个口」—— 单条下发失败只计数,
+     * 端口被别的程序占着、服务起来又立刻退掉,车主都看不出来。所以推完让节点立刻回报一次真实清单
+     * (ReportNow:gost 当前加载的服务名 + 监听端口 + sing-box 入站数),拿库里的 forward.in_port 对一遍:
+     *   - 缺的自动补推一次(只补缺的那几条);
+     *   - 再要一次清单,还缺的放进 forwardMissing 交给前端提示「再点一次」。
+     * 老节点(1.2.7)不认识 ReportNow:reportNow 返回 null,这时 forwardVerified 返回 null、
+     * forwardMissing 返回空数组,前端按老样子提示 —— 校验只是加分项,绝不能让它把成功的重推变成报错。
      */
     @Override
     public R pushNodeConfig(Long nodeId) {
@@ -114,28 +128,30 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
                 tunnelIds.add(t.getId());
             }
         }
+        List<Forward> forwards = new java.util.ArrayList<>();
         if (!tunnelIds.isEmpty()) {
-            List<Forward> forwards = forwardMapper.selectList(new QueryWrapper<Forward>().in("tunnel_id", tunnelIds));
-            if (forwards != null) {
-                for (Forward f : forwards) {
-                    // 重推前重查一次:前一条可能要等节点 10 秒,列表里带的 status/流量会旧
-                    Forward fresh = forwardMapper.selectById(f.getId());
-                    if (fresh == null) {
-                        continue;
-                    }
-                    try {
-                        R r = forwardService.repushForward(fresh);
-                        if (r != null && r.getCode() == 0) {
-                            ok++;
-                        } else {
-                            fail++;
-                        }
-                    } catch (Exception e) {
-                        // 单条炸了不能拖垮整批(比如某台落地串坏了)
-                        fail++;
-                        log.warn("重推转发失败 forward=" + f.getId() + ": " + e.getMessage());
-                    }
+            List<Forward> rows = forwardMapper.selectList(new QueryWrapper<Forward>().in("tunnel_id", tunnelIds));
+            if (rows != null) {
+                forwards = rows;
+            }
+        }
+        for (Forward f : forwards) {
+            // 重推前重查一次:前一条可能要等节点 10 秒,列表里带的 status/流量会旧
+            Forward fresh = forwardMapper.selectById(f.getId());
+            if (fresh == null) {
+                continue;
+            }
+            try {
+                R r = forwardService.repushForward(fresh);
+                if (r != null && r.getCode() == 0) {
+                    ok++;
+                } else {
+                    fail++;
                 }
+            } catch (Exception e) {
+                // 单条炸了不能拖垮整批(比如某台落地串坏了)
+                fail++;
+                log.warn("重推转发失败 forward=" + f.getId() + ": " + e.getMessage());
             }
         }
 
@@ -143,7 +159,89 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         data.put("forwardTotal", ok + fail);
         data.put("forwardOk", ok);
         data.put("forwardFail", fail);
+
+        // 推完再校验:机器上到底有没有在听这些端口
+        verifyForwardPorts(nodeId, forwards, data);
         return R.ok(data);
+    }
+
+    /**
+     * 端口校验:要一次真实清单 → 缺的补推一次 → 再要一次 → 还缺的写进结果。
+     * 任何异常都吞掉(只记日志):校验失败不能让「已经重推成功」变成报错。
+     */
+    private void verifyForwardPorts(Long nodeId, List<Forward> forwards, Map<String, Object> data) {
+        NodeAgentService.NodeReport report;
+        try {
+            report = nodeAgentService.reportNow(nodeId);
+        } catch (Exception e) {
+            log.warn("节点 " + nodeId + " 回报端口清单失败: " + e.getMessage());
+            report = null;
+        }
+        if (report == null) {
+            // 老节点 / 超时:跳过校验,前端按老样子只报 forwardTotal / forwardOk
+            data.put("forwardVerified", null);
+            data.put("forwardMissing", new java.util.ArrayList<Integer>());
+            return;
+        }
+
+        // 暂停中的转发本来就不监听(Pause 会 Close 掉服务),不能算「没建成」
+        List<Forward> expect = new java.util.ArrayList<>();
+        for (Forward f : forwards) {
+            if (f.getStatus() != null && f.getStatus() == FORWARD_STATUS_PAUSED) {
+                continue;
+            }
+            if (f.getInPort() == null) {
+                continue;
+            }
+            expect.add(f);
+        }
+
+        List<Integer> missing = missingPorts(expect, report);
+        if (!missing.isEmpty()) {
+            log.warn("节点 " + nodeId + " 重推后有 " + missing.size() + " 个端口没起来,自动补推一次: " + missing);
+            for (Forward f : expect) {
+                if (!missing.contains(f.getInPort())) {
+                    continue;
+                }
+                Forward fresh = forwardMapper.selectById(f.getId());
+                if (fresh == null) {
+                    continue;
+                }
+                try {
+                    forwardService.repushForward(fresh);
+                } catch (Exception e) {
+                    log.warn("补推转发 " + f.getId() + " 失败: " + e.getMessage());
+                }
+            }
+            // 再要一次清单:gost 建服务是异步 Serve 的,这一秒和上一秒可能就不一样
+            NodeAgentService.NodeReport second = null;
+            try {
+                second = nodeAgentService.reportNow(nodeId);
+            } catch (Exception e) {
+                log.warn("节点 " + nodeId + " 第二次回报端口清单失败: " + e.getMessage());
+            }
+            if (second != null) {
+                report = second;
+                missing = missingPorts(expect, report);
+            }
+        }
+
+        data.put("forwardVerified", Math.max(0, expect.size() - missing.size()));
+        data.put("forwardMissing", missing);
+        log.warn("节点 " + nodeId + " 端口校验:" + (expect.size() - missing.size()) + "/" + expect.size()
+                + " 条在监听,缺 " + missing);
+    }
+
+    /** 该在监听、但节点回报里没有对应端口的转发端口 */
+    private static List<Integer> missingPorts(List<Forward> expect, NodeAgentService.NodeReport report) {
+        List<Integer> missing = new java.util.ArrayList<>();
+        for (Forward f : expect) {
+            Integer port = f.getInPort();
+            if (port != null && !report.ports.contains(port)) {
+                missing.add(port);
+            }
+        }
+        return missing;
     }
 
     /** 按库里的全量重新下发这台机器的 sing-box 配置(整份覆盖,重复点没有副作用) */
