@@ -72,19 +72,30 @@ public class GostVersionService {
         }
     }
 
-    /** 最新节点端版本;永远返回一个能用的值(最差是 BUILTIN) */
+    /**
+     * 最新节点端版本;永远返回一个能用的值(最差是 BUILTIN)。
+     *
+     * 【为什么取三者的最大值,而不是「GitHub > 库 > 代码」这样排优先级】
+     * 库里那一行只是 GitHub 读回来的缓存。要是让它压过代码里的 BUILTIN,下次发版
+     * (main.go 和这里的 BUILTIN 一起改成 1.4.0)而库里还留着 1.3.0,面板就会一直认为
+     * 「最新是 1.3.0」,所有 1.3.0 的机器都不显示升级按钮 —— 功能看着好好的,其实已经瞎了。
+     * 取最大值:代码知道 1.4.0 就一定是 1.4.0,GitHub 有更新的 tag 就用 tag,都不可能倒退。
+     */
     public static String latest() {
         GostVersionService s = INSTANCE;
         if (s == null) {
             return BUILTIN;
         }
-        if (s.githubVersion != null && System.currentTimeMillis() - s.githubFetchedAt < TTL_MS) {
-            return s.githubVersion;
+        String best = BUILTIN;
+        String github = s.freshGithubVersion();
+        if (github != null && compare(github, best) > 0) {
+            best = github;
         }
-        if (s.configVersion != null && !s.configVersion.trim().isEmpty()) {
-            return s.configVersion.trim();
+        String cfg = s.configVersion == null ? null : s.configVersion.trim();
+        if (cfg != null && !cfg.isEmpty() && compare(cfg, best) > 0) {
+            best = cfg;
         }
-        return BUILTIN;
+        return best;
     }
 
     /** 这个值是从哪来的:github / config / builtin(只用于排查和展示) */
@@ -93,13 +104,23 @@ public class GostVersionService {
         if (s == null) {
             return "builtin";
         }
-        if (s.githubVersion != null && System.currentTimeMillis() - s.githubFetchedAt < TTL_MS) {
+        String best = latest();
+        if (s.freshGithubVersion() != null && best.equals(s.freshGithubVersion())) {
             return "github";
         }
-        if (s.configVersion != null && !s.configVersion.trim().isEmpty()) {
+        String cfg = s.configVersion == null ? null : s.configVersion.trim();
+        if (cfg != null && !cfg.isEmpty() && best.equals(cfg)) {
             return "config";
         }
         return "builtin";
+    }
+
+    /** GitHub 的版本只在 6 小时缓存窗口内算数 */
+    private String freshGithubVersion() {
+        if (githubVersion != null && System.currentTimeMillis() - githubFetchedAt < TTL_MS) {
+            return githubVersion;
+        }
+        return null;
     }
 
     /** 启动后 20 秒读一次(不挡启动),之后每 6 小时一次 */
