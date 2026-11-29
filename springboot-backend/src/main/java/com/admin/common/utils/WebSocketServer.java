@@ -424,10 +424,11 @@ public class WebSocketServer extends TextWebSocketHandler {
                 // 尝试解密消息
                 String decryptedPayload = decryptMessageIfNeeded(message.getPayload(), nodeSecret);
 
-                if (decryptedPayload.contains("memory_usage")){
-                    // 先发送确认消息
-                    sendToUser(session, "{\"type\":\"call\"}", nodeSecret);
-                }else if (decryptedPayload.contains("requestId")) {
+                // 【顺序不能反】先认「带 requestId 的 = 命令响应」,再认「带 memory_usage 的 = 系统信息上报」。
+                // 以前是先看 memory_usage:ReportNow 的响应里正好带着整份系统信息(含 memory_usage),
+                // 于是被当成普通上报,requestId 没人认领 → send_msg 等满 10 秒超时,
+                // 调用方(pushNodeConfig 的端口校验)只能当成「节点不支持」跳过。
+                if (decryptedPayload.contains("requestId")) {
                     // 打码:节点回的 GenerateRealityKeypair 里有私钥
                     log.info("收到消息: {}", LogRedact.redact(decryptedPayload));
                     // 处理命令响应消息
@@ -466,6 +467,9 @@ public class WebSocketServer extends TextWebSocketHandler {
                     } catch (Exception e) {
                         log.info("处理响应消息失败: {}", LogRedact.redact(e.getMessage()), LogRedact.safe(e));
                     }
+                } else if (decryptedPayload.contains("memory_usage")) {
+                    // 系统信息上报:回一个 call 确认(这条和以前完全一样,只是挪到 requestId 后面判断)
+                    sendToUser(session, "{\"type\":\"call\"}", nodeSecret);
                 } else {
                     log.info("收到消息: {}", LogRedact.redact(decryptedPayload));
                 }
