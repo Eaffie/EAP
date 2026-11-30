@@ -1946,6 +1946,12 @@ export default function NodePage() {
                 </ModalHeader>
                 <ModalBody>
                   <p>确定要删除转发机 <strong>"{nodeToDelete?.name}"</strong> 吗？</p>
+                  <div className="text-small text-danger-600 bg-danger-50 rounded-lg px-3 py-2 space-y-1">
+                    <p>删除 = 这台机器的一切都不要了，会一并删除：</p>
+                    <p>· 它作为入口的全部隧道，以及隧道下的全部转发</p>
+                    <p>· 它上面的全部线路、协议、车友分配</p>
+                    <p>· 这些被删的线路会立刻从车友的订阅里消失</p>
+                  </div>
                   <p className="text-small text-default-500">此操作不可恢复，请谨慎操作。</p>
                 </ModalBody>
                 <ModalFooter>

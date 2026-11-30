@@ -71,6 +71,11 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
     @Resource
     private TunnelMapper tunnelMapper;
 
+    
+    @Resource
+    
+    private NodePurgeService nodePurgeService;
+
     @Resource
     @Lazy
     private TunnelService tunnelService;
@@ -222,10 +227,11 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
             return R.err(ERROR_NODE_NOT_FOUND);
         }
 
-        // 2. 检查节点使用情况
-        R usageCheckResult = checkNodeUsage(id);
-        if (usageCheckResult.getCode() != 0) {
-            return usageCheckResult;
+        // 2. 级联清理:删中转机 = 这台机器的一切都不要了(隧道/转发/入站/分配/线路全跟着删),
+        //    不再拦「还有隧道在用,请先删除相关隧道」—— 那一步还得用户自己去找,纯属添麻烦。
+        R cascade = nodePurgeService.deleteCascade(id);
+        if (cascade.getCode() != 0) {
+            return cascade;
         }
 
         // 3. 执行删除操作

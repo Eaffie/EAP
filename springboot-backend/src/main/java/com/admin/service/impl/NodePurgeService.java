@@ -98,6 +98,56 @@ public class NodePurgeService {
     }
 
     /**
+     * 删除中转机前的级联清理:这台机器的一切都不要了。
+     *
+     * 删之前先把它作为入口的隧道、隧道下全部转发、机器上的入站/分配/线路/名字/暂停记录一起清掉,
+     * 免得删到一半被「还有隧道在用」挡住。节点在线且版本够就顺手让它清空本机(失败不影响删除)。
+     *
+     * 【和 stop(MODE_ALL) 的区别】这里不推空配置、不逐条删远端服务 —— 机器都要从面板上消失了,
+     * 还向它下发命令没有意义;真在线时给一条 SelfClean 让它自己把目录删干净即可。
+     */
+    public R deleteCascade(Long nodeId) {
+        Node node = nodeMapper.selectById(nodeId);
+        if (node == null) {
+            return R.err("中转机不存在");
+        }
+
+        List<Tunnel> tunnels = tunnelMapper.selectList(new QueryWrapper<Tunnel>().eq("in_node_id", nodeId));
+        List<Long> tunnelIds = new ArrayList<>();
+        if (tunnels != null) {
+            for (Tunnel t : tunnels) {
+                tunnelIds.add(t.getId());
+            }
+        }
+        List<Forward> forwards = tunnelIds.isEmpty() ? new ArrayList<>()
+                : forwardMapper.selectList(new QueryWrapper<Forward>().in("tunnel_id", tunnelIds));
+        if (forwards == null) {
+            forwards = new ArrayList<>();
+        }
+        Set<Long> forwardIds = new LinkedHashSet<>();
+        for (Forward f : forwards) {
+            forwardIds.add(f.getId());
+        }
+
+        // 在线 + 版本够 → 让它自己把 /etc/gost 删干净。失败不管:面板这边照删。
+        try {
+            if (WebSocketServer.connectedNodeIds().contains(nodeId)
+                    && NodeAgentService.supportsAgentVersion(node.getVersion())) {
+                nodeAgentService.selfClean(nodeId);
+                log.info("删除中转机[{}]:已通知本机清空", nodeId);
+            }
+        } catch (Exception ex) {
+            log.warn("删除中转机[{}]:通知本机清空失败(不影响删除) {}", nodeId, ex.getMessage());
+        }
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("tunnelCount", tunnelIds.size());
+        data.put("forwardCount", forwardIds.size());
+        deletePanelData(nodeId, node, tunnels, tunnelIds, forwards, forwardIds, data);
+        return R.ok(data);
+    }
+
+    /**
      * 停服。mode 见 MODE_* ;不认识的值一律拒绝(不会默默当成最轻的那档)。
      * 返回 data 里带 mode / forwardClosed / forwardFailed / selfClean / (③ 才有的一堆 xxxDeleted)。
      */
