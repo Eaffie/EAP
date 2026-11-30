@@ -496,6 +496,12 @@ export default function RelayPage() {
   // 没挂到任何机器的落地(手工建的、清空中转后剩下的)
   const unusedLandings = landings.filter((l) => usageOf(l.id).count === 0);
 
+  // 分组头显示这台机器对外用的 IP:入口IP 取第一个(多 IP 时第一个才是主用),没填才退回服务器IP —— 和中转机页卡片一致
+  const relayNodeIp = (n: any): string => {
+    const raw = (n?.ip || '').toString().split(',')[0].trim();
+    return raw || (n?.serverIp || '').toString().trim() || '';
+  };
+
   const testBadge = (r: any) =>
     !r ? null : r.skipped ? (
       <span className="text-default-500">{r.msg}</span>
@@ -510,6 +516,19 @@ export default function RelayPage() {
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <h1 className="text-xl font-bold">中转落地</h1>
         <div className="flex gap-2">
+          <Button
+            variant="flat"
+            onPress={() => {
+              const all: Record<number, boolean> = {};
+              relayGroups.forEach((g) => { all[g.node.id] = true; });
+              setExpandedNodes(all);
+            }}
+          >
+            全部展开
+          </Button>
+          <Button variant="flat" onPress={() => setExpandedNodes({})}>
+            全部收起
+          </Button>
           <Button
             color="secondary"
             onPress={() => {
@@ -544,6 +563,8 @@ export default function RelayPage() {
                 >
                   <span className="text-xs text-default-500 w-3">{open ? "▾" : "▸"}</span>
                   <span className="font-semibold text-sm">🖥️ {n.name}</span>
+                  <span className="font-mono text-xs text-default-500">{relayNodeIp(n)}</span>
+                  {n.domain ? <span className="font-mono text-xs text-default-400">{n.domain}</span> : null}
                   <Chip size="sm" variant="flat" color={online ? "success" : "default"}>{online ? "在线" : "离线"}</Chip>
                   <span className="text-xs text-default-500">{g.lines.length} 条线</span>
                   <span className="text-xs text-default-400">· 累计 {fmtUsed(Number(nodeRelayUsed[String(n.id)] || 0))}</span>
@@ -552,13 +573,12 @@ export default function RelayPage() {
 
                 {open && (
                   <div className="overflow-x-auto">
-                    {/* 展开后保持原 7 列:中转机 / 协议 / 备注(落地名+IP+测一下·编辑) / 已用流量 / 已用天数 / 限速 / 操作 */}
+                    {/* 展开后 6 列:备注(落地名+IP+测一下·编辑) / 协议 / 已用流量 / 已用天数 / 限速 / 操作 —— 机器名已在上面分组头里,行内不再重复 */}
                     <table className="w-full text-sm border-collapse">
                       <thead>
                         <tr className="bg-default-50 text-xs text-default-600">
-                          <th className="text-left font-medium px-3 py-2 whitespace-nowrap">中转机</th>
-                          <th className="text-left font-medium px-3 py-2 whitespace-nowrap">协议</th>
                           <th className="text-left font-medium px-3 py-2 whitespace-nowrap">备注</th>
+                          <th className="text-left font-medium px-3 py-2 whitespace-nowrap">协议</th>
                           <th className="text-right font-medium px-3 py-2 whitespace-nowrap">已用流量</th>
                           <th className="text-right font-medium px-3 py-2 whitespace-nowrap">已用天数</th>
                           <th className="text-left font-medium px-3 py-2 whitespace-nowrap">限速</th>
@@ -579,20 +599,6 @@ export default function RelayPage() {
                               key={`${n.id}-${ln.landingId}`}
                               className={"border-t border-default-100 " + (idx % 2 === 1 ? "bg-default-50" : "")}
                             >
-                              <td className="px-3 py-2 whitespace-nowrap">
-                                <span className="flex items-center gap-2">
-                                  <span className="font-semibold">🖥️ {n.name}</span>
-                                  <Chip size="sm" variant="flat" color={online ? "success" : "default"}>{online ? "在线" : "离线"}</Chip>
-                                </span>
-                              </td>
-                              <td className="px-3 py-2 whitespace-nowrap">
-                                <span className="flex items-center gap-1">
-                                  {shown.map((ib: any) => (
-                                    <Chip key={ib.id} size="sm" variant="flat" color="secondary">{protoLabel(ib.protocol)}</Chip>
-                                  ))}
-                                  {rest > 0 && <Chip size="sm" variant="flat" color="secondary">+{rest}</Chip>}
-                                </span>
-                              </td>
                               <td className="px-3 py-2">
                                 <span className="flex flex-col gap-1">
                                   <span className="flex items-center gap-1 whitespace-nowrap">
@@ -622,6 +628,14 @@ export default function RelayPage() {
                                     </Button>
                                     {r && <span className="text-xs">{testBadge(r)}</span>}
                                   </span>
+                                </span>
+                              </td>
+                              <td className="px-3 py-2 whitespace-nowrap">
+                                <span className="flex items-center gap-1">
+                                  {shown.map((ib: any) => (
+                                    <Chip key={ib.id} size="sm" variant="flat" color="secondary">{protoLabel(ib.protocol)}</Chip>
+                                  ))}
+                                  {rest > 0 && <Chip size="sm" variant="flat" color="secondary">+{rest}</Chip>}
                                 </span>
                               </td>
                               <td className="px-3 py-2 whitespace-nowrap text-right text-xs tabular-nums">
