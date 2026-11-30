@@ -573,11 +573,12 @@ export default function RelayPage() {
 
                 {open && (
                   <div className="overflow-x-auto">
-                    {/* 展开后 6 列:备注(落地名+IP+测一下·编辑) / 协议 / 已用流量 / 已用天数 / 限速 / 操作 —— 机器名已在上面分组头里,行内不再重复 */}
+                    {/* 展开后 7 列:备注(落地名) / 落地(测一下·编辑·类型·IP) / 协议 / 已用流量 / 已用天数 / 限速 / 操作 —— 机器名已在上面分组头里,行内不再重复 */}
                     <table className="w-full text-sm border-collapse">
                       <thead>
                         <tr className="bg-default-50 text-xs text-default-600">
                           <th className="text-left font-medium px-3 py-2 whitespace-nowrap">备注</th>
+                          <th className="text-left font-medium px-3 py-2 whitespace-nowrap">落地</th>
                           <th className="text-left font-medium px-3 py-2 whitespace-nowrap">协议</th>
                           <th className="text-right font-medium px-3 py-2 whitespace-nowrap">已用流量</th>
                           <th className="text-right font-medium px-3 py-2 whitespace-nowrap">已用天数</th>
@@ -599,35 +600,33 @@ export default function RelayPage() {
                               key={`${n.id}-${ln.landingId}`}
                               className={"border-t border-default-100 " + (idx % 2 === 1 ? "bg-default-50" : "")}
                             >
+                              <td className="px-3 py-2 whitespace-nowrap">
+                                <Chip size="sm" variant="flat" color="warning">{l ? l.name : `落地#${ln.landingId}`}</Chip>
+                              </td>
                               <td className="px-3 py-2">
-                                <span className="flex flex-col gap-1">
-                                  <span className="flex items-center gap-1 whitespace-nowrap">
-                                    <Chip size="sm" variant="flat" color="warning">{l ? l.name : `落地#${ln.landingId}`}</Chip>
-                                    {l && <span className="text-xs text-default-400">{l.type}</span>}
-                                    <span className="font-mono text-xs text-default-600">{l ? landingAddr(l) : ""}</span>
-                                  </span>
-                                  <span className="flex items-center gap-1 whitespace-nowrap">
-                                    <Button
-                                      size="sm"
-                                      variant="flat"
-                                      color="secondary"
-                                      className="min-w-0 h-7 px-2 text-xs"
-                                      isLoading={rowTesting === ln.landingId}
-                                      onPress={() => handleRowTest(l, n.id)}
-                                    >
-                                      测一下
-                                    </Button>
-                                    <Button
-                                      size="sm"
-                                      variant="flat"
-                                      className="min-w-0 h-7 px-2 text-xs"
-                                      isDisabled={!l}
-                                      onPress={() => l && openEditLanding(l, n.id)}
-                                    >
-                                      编辑
-                                    </Button>
-                                    {r && <span className="text-xs">{testBadge(r)}</span>}
-                                  </span>
+                                <span className="flex items-center gap-1 whitespace-nowrap">
+                                  <Button
+                                    size="sm"
+                                    variant="flat"
+                                    color="secondary"
+                                    className="min-w-0 h-7 px-2 text-xs"
+                                    isLoading={rowTesting === ln.landingId}
+                                    onPress={() => handleRowTest(l, n.id)}
+                                  >
+                                    测一下
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="flat"
+                                    className="min-w-0 h-7 px-2 text-xs"
+                                    isDisabled={!l}
+                                    onPress={() => l && openEditLanding(l, n.id)}
+                                  >
+                                    编辑
+                                  </Button>
+                                  {l && <span className="text-xs text-default-400">{l.type}</span>}
+                                  <span className="font-mono text-xs text-default-600">{l ? landingAddr(l) : ""}</span>
+                                  {r && <span className="text-xs">{testBadge(r)}</span>}
                                 </span>
                               </td>
                               <td className="px-3 py-2 whitespace-nowrap">
