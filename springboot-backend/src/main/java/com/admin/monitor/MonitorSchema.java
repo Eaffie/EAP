@@ -56,6 +56,30 @@ public class MonitorSchema implements ApplicationRunner {
                     "`k` VARCHAR(64) NOT NULL, `v` TEXT NULL, PRIMARY KEY (`k`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='监控设置'",
     };
 
+    /**
+     * 1.4.0 起节点会多报 os/cores/load/mem 总量/硬盘/连接数/开机时长(见 go-gost 的 system_stats.go)。
+     * 加在 monitor_metric 上而不是 monitor_setting 那种键值表:它跟着每条分钟数据走,
+     * 面板读「最新一条」就能拿到这台机器当前的画像,不用再单独维护一张「最新状态」表。
+     *
+     * 【为什么先查 information_schema 再 ALTER】MySQL 5.7 没有
+     * `ADD COLUMN IF NOT EXISTS`(8.0 才有),直接写会在第二次启动时报 1060 并跳过整条 DDL。
+     * 查一次、缺了才加,重复启动就不会再动表结构。
+     */
+    private static final String[][] METRIC_COLUMNS = {
+            {"os", "VARCHAR(64) NULL DEFAULT '' COMMENT '系统名,1.3.0 的节点没有这个字段'"},
+            {"cores", "SMALLINT NOT NULL DEFAULT 0 COMMENT '逻辑核数'"},
+            {"load1", "FLOAT NOT NULL DEFAULT 0 COMMENT '1 分钟平均负载'"},
+            {"load5", "FLOAT NOT NULL DEFAULT 0"},
+            {"load15", "FLOAT NOT NULL DEFAULT 0"},
+            {"mem_used", "BIGINT NOT NULL DEFAULT 0 COMMENT '字节'"},
+            {"mem_total", "BIGINT NOT NULL DEFAULT 0 COMMENT '字节'"},
+            {"disk_used", "BIGINT NOT NULL DEFAULT 0 COMMENT '字节,\"/\" 分区'"},
+            {"disk_total", "BIGINT NOT NULL DEFAULT 0 COMMENT '字节,\"/\" 分区'"},
+            {"uptime", "BIGINT NOT NULL DEFAULT 0 COMMENT '开机时长(秒)'"},
+            {"tcp_count", "INT NOT NULL DEFAULT 0"},
+            {"udp_count", "INT NOT NULL DEFAULT 0"},
+    };
+
     @Override
     public void run(ApplicationArguments args) {
         for (String ddl : DDL) {
@@ -65,7 +89,28 @@ public class MonitorSchema implements ApplicationRunner {
                 log.warn("监控表创建失败(监控功能不可用,不影响其它功能): {}", e.getMessage());
             }
         }
+        addMetricColumns();
         seedProbeTargets();
+    }
+
+    /** 幂等地给 monitor_metric 补 1.4.0 的新列;单列失败只记日志,不影响启动和别的列 */
+    private void addMetricColumns() {
+        for (String[] c : METRIC_COLUMNS) {
+            String name = c[0];
+            try {
+                Integer exists = jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM information_schema.COLUMNS " +
+                                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'monitor_metric' AND COLUMN_NAME = ?",
+                        Integer.class, name);
+                if (exists != null && exists > 0) {
+                    continue;
+                }
+                jdbc.execute("ALTER TABLE `monitor_metric` ADD COLUMN `" + name + "` " + c[1]);
+                log.info("监控表已加列 monitor_metric.{}", name);
+            } catch (Exception e) {
+                log.warn("监控表加列 {} 失败(该字段显示为「—」): {}", name, e.getMessage());
+            }
+        }
     }
 
     /**

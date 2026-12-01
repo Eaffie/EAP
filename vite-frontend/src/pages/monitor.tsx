@@ -1,11 +1,9 @@
 import { useEffect, useState, useCallback } from "react";
-import { Card, CardBody, CardHeader } from "@heroui/card";
+import { Card, CardBody } from "@heroui/card";
 import { Button } from "@heroui/button";
 import { Input } from "@heroui/input";
-import { Chip } from "@heroui/chip";
 import { Switch } from "@heroui/switch";
 import { Spinner } from "@heroui/spinner";
-import { Progress } from "@heroui/progress";
 import { Select, SelectItem } from "@heroui/select";
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from "@heroui/modal";
 import toast from "react-hot-toast";
@@ -38,12 +36,94 @@ export const fmtBytes = (v?: number | null) => {
 export const latencyColor = (avg: number | null, loss: number) =>
   avg == null || loss >= 50 ? "danger" : loss > 0 || avg > 200 ? "warning" : "success";
 
+/** 到期还剩多少天;没填到期日返回 null */
 const daysLeft = (date?: string | null) => {
   if (!date) return null;
   const d = new Date(date + "T00:00:00");
   const t = new Date(); t.setHours(0, 0, 0, 0);
   return Math.round((d.getTime() - t.getTime()) / 86400000);
 };
+
+// ==================== 总览卡片的几个小工具(1.4.0) ====================
+
+/** 只有数字才算「有数据」;null / undefined / NaN 一律当作「这台机器没报」 */
+const num = (v: any): number | null => (typeof v === "number" && isFinite(v) ? v : null);
+
+/** 进度条颜色:<60% 绿 / 60-85% 黄 / >85% 红。用 div 自己画,不引图表库 */
+const barColor = (pct: number) =>
+  pct >= 85 ? "#ef4444" : pct >= 60 ? "#f59e0b" : "#22c55e";
+
+/** 延迟色块:<150 绿 / 150-300 黄 / >300 红;不通(avg 为 null)按红 */
+const latBlock = (avg: number | null) =>
+  avg == null ? "#ef4444" : avg < 150 ? "#22c55e" : avg <= 300 ? "#f59e0b" : "#ef4444";
+
+/** 丢包色块:0-1% 绿 / 1-5% 黄 / >5% 红 */
+const lossBlock = (loss: number) =>
+  loss <= 1 ? "#22c55e" : loss <= 5 ? "#f59e0b" : "#ef4444";
+
+/** 字节 → GB,卡片上「5.5 / 48.3 GB」那种一位小数 */
+const fmtGb = (bytes: number) => {
+  const gb = bytes / 1024 ** 3;
+  if (gb >= 0.1) return `${gb.toFixed(1)} GB`;
+  if (gb >= 0.01) return `${gb.toFixed(2)} GB`;
+  return "0 GB";
+};
+
+/** 开机时长(秒)→「18 天」/「7 小时」 */
+const fmtUptime = (sec: number) => {
+  const d = Math.floor(sec / 86400);
+  if (d >= 1) return `${d} 天`;
+  const h = Math.floor(sec / 3600);
+  return h >= 1 ? `${h} 小时` : "不足 1 小时";
+};
+
+/** 一条指标:左标签 + 右百分比 + 进度条 + 一行小字说明;没数据就整行一个「—」,不留空条 */
+function MetricRow({ label, pct, detail }: { label: string; pct: number | null; detail?: string | null }) {
+  if (pct == null) {
+    return (
+      <div className="flex items-baseline justify-between">
+        <span className="text-[11px] text-default-500">{label}</span>
+        <span className="text-[11px] text-default-400">—</span>
+      </div>
+    );
+  }
+  const v = Math.max(0, Math.min(100, pct));
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[11px] text-default-500">{label}</span>
+        <span className="text-[11px] font-mono tabular-nums">{v.toFixed(1)}%</span>
+      </div>
+      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-default-200">
+        <div className="h-full rounded-full" style={{ width: `${v}%`, backgroundColor: barColor(v) }} />
+      </div>
+      <div className="mt-0.5 truncate text-[10px] text-default-400" title={detail || undefined}>{detail || "—"}</div>
+    </div>
+  );
+}
+
+type ProbePoint = { avg: number | null; loss: number };
+
+/** 一排分段色块:最近 N 个采样点,一个点一个块 */
+function ProbeBlocks({ points }: { points: ProbePoint[] }) {
+  return (
+    <div className="mt-0.5 flex h-1.5 gap-[2px]">
+      {points.map((p, i) => (
+        <div key={i} className="flex-1 rounded-[1px]" style={{ backgroundColor: latBlock(p.avg) }} />
+      ))}
+    </div>
+  );
+}
+
+function LossBlocks({ points }: { points: ProbePoint[] }) {
+  return (
+    <div className="mt-0.5 flex h-1.5 gap-[2px]">
+      {points.map((p, i) => (
+        <div key={i} className="flex-1 rounded-[1px]" style={{ backgroundColor: lossBlock(p.loss) }} />
+      ))}
+    </div>
+  );
+}
 
 function Overview({ ver, onChart, onMeta }: { ver: number; onChart: (n: any) => void; onMeta: (n: any) => void }) {
   const [nodes, setNodes] = useState<any[] | null>(null);
@@ -65,67 +145,148 @@ function Overview({ ver, onChart, onMeta }: { ver: number; onChart: (n: any) => 
   if (nodes.length === 0) return <div className="text-center text-default-500 py-16 text-sm">还没有转发机</div>;
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+    // 宽度跟着内容走,和「中转机」页一个口径:卡不拉满网格,右边不留空一片
+    <div className="flex flex-wrap items-start gap-3">
       {nodes.map((n) => {
         const left = daysLeft(n.expireDate);
         const quota = n.quotaGb ? n.quotaGb * 1024 ** 3 : 0;
-        const pct = quota ? Math.min(100, (n.cycleUsed / quota) * 100) : 0;
+        const cpu = num(n.cpu);
+        const mem = num(n.mem);
+        const cores = num(n.cores);
+        const l1 = num(n.load1), l5 = num(n.load5), l15 = num(n.load15);
+        const memUsed = num(n.memUsed), memTotal = num(n.memTotal);
+        const diskUsed = num(n.diskUsed), diskTotal = num(n.diskTotal);
+        const uptime = num(n.uptime);
+        const tcp = num(n.tcpCount), udp = num(n.udpCount);
+        const cycleUsed = num(n.cycleUsed) ?? 0;
+        const trafficPct = quota ? Math.min(100, (cycleUsed / quota) * 100) : null;
+        const diskPct = diskUsed != null && diskTotal ? Math.min(100, (diskUsed / diskTotal) * 100) : null;
+        const hist: Record<string, ProbePoint[]> = n.probeHistory || {};
+        const reset = `${String(new Date().getMonth() + 1).padStart(2, "0")}/${String(n.resetDay || 1).padStart(2, "0")} 重置`;
+        const probes: any[] = n.probes || [];
+        const sub = [n.serverIp || "IP 未知", n.os, uptime != null ? `已运行 ${fmtUptime(uptime)}` : null]
+          .filter(Boolean).join(" · ");
+
         return (
-          <Card key={n.id} className="border border-divider">
-            <CardHeader className="pb-1 flex justify-between items-start gap-2">
-              <div className="min-w-0">
-                <div className="font-semibold text-sm truncate">{n.name}</div>
-                <div className="text-xs text-default-500 truncate">{n.serverIp}</div>
-              </div>
-              <div className="flex gap-1 flex-shrink-0">
-                {left != null && (
-                  <Chip size="sm" variant="flat" color={left < 0 ? "danger" : left <= 3 ? "warning" : "default"}>
-                    {left < 0 ? `已过期 ${-left} 天` : left === 0 ? "今天到期" : `${left} 天后到期`}
-                  </Chip>
-                )}
-                <Chip size="sm" variant="flat" color={n.online ? "success" : "danger"}>{n.online ? "在线" : "离线"}</Chip>
-              </div>
-            </CardHeader>
-            <CardBody className="pt-1 space-y-2.5 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <div className="flex justify-between mb-1"><span className="text-default-500">CPU</span><span>{n.cpu == null ? "-" : `${n.cpu.toFixed(1)}%`}</span></div>
-                  <Progress size="sm" value={n.cpu || 0} color={(n.cpu || 0) > 85 ? "danger" : "primary"} aria-label="CPU" />
+          <Card key={n.id} className="w-fit max-w-[22rem] border border-divider">
+            <CardBody className="w-[19rem] max-w-full space-y-2.5 px-3 py-3 text-xs">
+              {/* ① 标题:在线圆点 + 机器名 / 下一行 IP·系统·开机时长;右上角版本号 */}
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`h-2 w-2 shrink-0 rounded-full ${n.online ? "bg-success" : "bg-default-300"}`}
+                      title={n.online ? "在线" : "离线"}
+                    />
+                    <span className="truncate text-sm font-semibold" title={n.name}>{n.name}</span>
+                  </div>
+                  <div className="mt-0.5 truncate pl-3.5 text-[10px] text-default-500" title={sub}>{sub}</div>
                 </div>
-                <div>
-                  <div className="flex justify-between mb-1"><span className="text-default-500">内存</span><span>{n.mem == null ? "-" : `${n.mem.toFixed(1)}%`}</span></div>
-                  <Progress size="sm" value={n.mem || 0} color={(n.mem || 0) > 85 ? "danger" : "success"} aria-label="内存" />
+                <span className="mt-0.5 shrink-0 text-[10px] text-default-400">{n.version ? `v${n.version}` : ""}</span>
+              </div>
+
+              {/* ③ 指标条 */}
+              <div className="space-y-2">
+                <MetricRow
+                  label="CPU"
+                  pct={cpu}
+                  detail={cores != null
+                    ? `${cores} 核 · 负载 ${(l1 ?? 0).toFixed(2)}, ${(l5 ?? 0).toFixed(2)}, ${(l15 ?? 0).toFixed(2)}`
+                    : null}
+                />
+                <MetricRow
+                  label="内存"
+                  pct={mem}
+                  detail={memUsed != null && memTotal ? `${fmtGb(memUsed)} / ${fmtGb(memTotal)}` : null}
+                />
+                <MetricRow
+                  label="硬盘"
+                  pct={diskPct}
+                  detail={diskUsed != null && diskTotal ? `${fmtGb(diskUsed)} / ${fmtGb(diskTotal)}` : null}
+                />
+                <MetricRow
+                  label="流量"
+                  pct={trafficPct}
+                  detail={quota ? `${fmtGb(cycleUsed)} / ${n.quotaGb} GB · ${reset}` : `${fmtGb(cycleUsed)} · ${reset}`}
+                />
+              </div>
+
+              {/* ④ 三格:网速 / 累计 / 连接 */}
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-lg bg-default-100 py-1">
+                  <div className="text-[10px] text-default-500">网速</div>
+                  <div className="font-mono text-[11px] tabular-nums">↓ {fmtBytes(n.rxRate)}/s</div>
+                  <div className="font-mono text-[11px] tabular-nums">↑ {fmtBytes(n.txRate)}/s</div>
+                </div>
+                <div className="rounded-lg bg-default-100 py-1">
+                  <div className="text-[10px] text-default-500">累计</div>
+                  <div className="font-mono text-[11px] tabular-nums">↑ {fmtBytes(n.cycleTx)}</div>
+                  <div className="font-mono text-[11px] tabular-nums">↓ {fmtBytes(n.cycleRx)}</div>
+                </div>
+                <div className="rounded-lg bg-default-100 py-1">
+                  <div className="text-[10px] text-default-500">连接</div>
+                  <div className="font-mono text-[11px] tabular-nums">TCP {tcp ?? "—"}</div>
+                  <div className="font-mono text-[11px] tabular-nums">UDP {udp ?? "—"}</div>
                 </div>
               </div>
-              <div className="flex justify-between">
-                <span className="text-default-500">网速(近 1 分钟)</span>
-                <span>↓ {fmtBytes(n.rxRate)}/s · ↑ {fmtBytes(n.txRate)}/s</span>
-              </div>
-              <div>
-                <div className="flex justify-between mb-1">
-                  <span className="text-default-500">本月流量{n.resetDay > 1 ? `(每月 ${n.resetDay} 号重置)` : ""}</span>
-                  <span>{fmtBytes(n.cycleUsed)}{quota ? ` / ${n.quotaGb} GB` : ""}</span>
+
+              {/* ⑤ 三网:左延迟 右丢包,每个目标一行数值 + 一排历史色块 */}
+              {!n.online ? (
+                <div className="text-[10px] text-default-400">离线中,延迟暂停监测</div>
+              ) : !n.probeSupported ? (
+                <div className="text-[10px] text-default-400">延迟监测:节点需升级到 1.2.5+</div>
+              ) : probes.length === 0 ? (
+                <div className="text-[10px] text-default-400">延迟:等待数据</div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="mb-1 text-[10px] text-default-500">延迟</div>
+                    {probes.map((p: any) => {
+                      // 历史不够(刚上线的机器)就至少拿最新的一个点画一个块
+                      const pts: ProbePoint[] = (hist[String(p.targetId)] || []).length > 0
+                        ? hist[String(p.targetId)]
+                        : [{ avg: p.avg, loss: p.loss }];
+                      return (
+                        <div key={p.targetId} className="mb-1">
+                          <div className="flex items-baseline justify-between gap-1">
+                            <span className="truncate text-[10px] text-default-500">{p.name}</span>
+                            <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: latBlock(p.avg) }}>
+                              {p.avg == null ? "不通" : `${Math.round(p.avg)}ms`}
+                            </span>
+                          </div>
+                          <ProbeBlocks points={pts} />
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div>
+                    <div className="mb-1 text-[10px] text-default-500">丢包</div>
+                    {probes.map((p: any) => {
+                      const pts: ProbePoint[] = (hist[String(p.targetId)] || []).length > 0
+                        ? hist[String(p.targetId)]
+                        : [{ avg: p.avg, loss: p.loss }];
+                      return (
+                        <div key={p.targetId} className="mb-1">
+                          <div className="flex items-baseline justify-between gap-1">
+                            <span className="truncate text-[10px] text-default-500">{p.name}</span>
+                            <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: lossBlock(p.loss || 0) }}>
+                              {`${Math.round(p.loss || 0)}%`}
+                            </span>
+                          </div>
+                          <LossBlocks points={pts} />
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-                {quota > 0 && <Progress size="sm" value={pct} color={pct >= 100 ? "danger" : pct >= 80 ? "warning" : "secondary"} aria-label="流量" />}
-              </div>
-              <div className="flex flex-wrap gap-1 min-h-6">
-                {!n.online ? (
-                  <span className="text-default-400">离线中,延迟暂停监测</span>
-                ) : !n.probeSupported ? (
-                  <span className="text-default-400">延迟监测:节点需升级到 1.2.5+</span>
-                ) : (n.probes || []).length === 0 ? (
-                  <span className="text-default-400">延迟:等待数据</span>
-                ) : (
-                  n.probes.map((p: any) => (
-                    <Chip key={p.targetId} size="sm" variant="flat" color={latencyColor(p.avg, p.loss)}>
-                      {p.name} {p.avg == null ? "不通" : `${Math.round(p.avg)}ms`}{p.loss > 0 && p.avg != null ? ` 丢${Math.round(p.loss)}%` : ""}
-                    </Chip>
-                  ))
-                )}
-              </div>
-              <div className="flex gap-1.5 pt-1">
-                <Button size="sm" variant="flat" color="primary" className="flex-1" onPress={() => onChart(n)}>曲线</Button>
-                <Button size="sm" variant="flat" className="flex-1" onPress={() => onMeta(n)}>到期 / 额度</Button>
+              )}
+
+              {/* ⑥ 底部两个按钮,行为不变 */}
+              <div className="flex gap-1.5 pt-0.5">
+                <Button size="sm" variant="flat" color="primary" className="flex-1" onPress={() => onChart(n)}>查看曲线</Button>
+                <Button size="sm" variant="flat" className="flex-1" onPress={() => onMeta(n)}>
+                  到期 / 额度{left != null ? `(${left < 0 ? "已过期" : `${left} 天`})` : ""}
+                </Button>
               </div>
             </CardBody>
           </Card>

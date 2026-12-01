@@ -123,7 +123,9 @@ func main() {
 	// 1.3.0:新增 UpdateSelf(节点自更新)/ SelfClean(停服清空本机)/ ReportNow(端口校验)。
 	//        从这一版起节点能自己升级,【1.3.0 是最后一个需要人工重装的版本】:
 	//        以后改节点端只要面板点「升级」,节点自己下载 3 秒后重启。
-	const agentVersion = "1.3.0"
+	// 1.4.0:系统信息里新增 os/cores/load1-15/memUsed/memTotal/diskUsed/diskTotal/tcpCount/udpCount,
+	//        给面板「监控」总览卡片用。只加字段不改老字段,1.3.0 的节点上报里没有这些,面板按 0 处理。
+	const agentVersion = "1.4.0"
 	wsReporter := socket.StartWebSocketReporterWithConfig(config.Addr, config.Secret, config.Http, config.Tls, config.Socks, agentVersion)
 	defer wsReporter.Stop()
 	service.SetHTTPReportURL(config.Addr, config.Secret)

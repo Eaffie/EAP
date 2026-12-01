@@ -4,6 +4,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import javax.annotation.Resource;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -16,6 +19,11 @@ public class OverviewService {
     @Resource
     private NodeUsage nodeUsage;
 
+    /** 三网历史色块:每个目标最多给这么多点(前端一排色块放得下的量) */
+    static final int PROBE_HISTORY_POINTS = 16;
+    /** 往回取多长的历史。探测 5 分钟一个点,16 个点 80 分钟,取 3 小时足够填满且留出停机空窗 */
+    static final long PROBE_HISTORY_SPAN_MS = 3 * 60 * 60 * 1000L;
+
     /** 状态页也用这份数据,publicOnly=true 时去掉 IP、到期、额度这些不该公开的 */
     public List<Map<String, Object>> build(boolean publicOnly) {
         long now = System.currentTimeMillis();
@@ -26,7 +34,11 @@ public class OverviewService {
                         "FROM node n LEFT JOIN monitor_node_meta m ON m.node_id = n.id ORDER BY n.id");
         Map<Long, Map<String, Object>> latest = new java.util.HashMap<>();
         for (Map<String, Object> r : jdbc.queryForList(
-                "SELECT x.node_id, x.cpu_avg cpu, x.mem_avg mem, x.rx DIV 60 rxRate, x.tx DIV 60 txRate FROM monitor_metric x " +
+                "SELECT x.node_id, x.cpu_avg cpu, x.mem_avg mem, x.rx DIV 60 rxRate, x.tx DIV 60 txRate, " +
+                        // 1.4.0 的机器画像;1.3.0 的节点这三类列是默认值 0 / 空串,前端按「—」显示
+                        "x.os, x.cores, x.load1, x.load5, x.load15, x.mem_used memUsed, x.mem_total memTotal, " +
+                        "x.disk_used diskUsed, x.disk_total diskTotal, x.uptime, x.tcp_count tcpCount, x.udp_count udpCount " +
+                        "FROM monitor_metric x " +
                         "JOIN (SELECT node_id, MAX(ts) ts FROM monitor_metric WHERE gran = 1 AND ts >= ? GROUP BY node_id) y " +
                         "ON x.node_id = y.node_id AND x.ts = y.ts AND x.gran = 1", now - 3 * 60_000L)) {
             latest.put(((Number) r.get("node_id")).longValue(), r);
@@ -39,6 +51,8 @@ public class OverviewService {
                         "JOIN monitor_probe_target t ON t.id = p.target_id ORDER BY t.sort, t.id", now - 15 * 60_000L)) {
             probes.computeIfAbsent(((Number) r.get("node_id")).longValue(), k -> new java.util.ArrayList<>()).add(r);
         }
+        // 三网历史色块:最近若干个点的延迟/丢包,前端画成一排小方块
+        Map<Long, Map<Integer, List<Map<String, Object>>>> probeHistory = probeHistory(now);
         Map<Long, Long> since = new java.util.HashMap<>();
         if (!publicOnly) {
             for (Map<String, Object> n : nodes) {
@@ -65,6 +79,20 @@ public class OverviewService {
             o.put("txRate", l == null ? null : l.get("txRate"));
             o.put("probes", probes.getOrDefault(id, List.of()));
             if (!publicOnly) {
+                // 1.4.0 的机器画像:拿不到(null)= 前端显示「—」
+                o.put("os", l == null ? null : blankToNull(l.get("os")));
+                o.put("cores", l == null ? null : zeroToNull(l.get("cores")));
+                o.put("load1", l == null ? null : zeroToNull(l.get("load1")));
+                o.put("load5", l == null ? null : zeroToNull(l.get("load5")));
+                o.put("load15", l == null ? null : zeroToNull(l.get("load15")));
+                o.put("memUsed", l == null ? null : zeroToNull(l.get("memUsed")));
+                o.put("memTotal", l == null ? null : zeroToNull(l.get("memTotal")));
+                o.put("diskUsed", l == null ? null : zeroToNull(l.get("diskUsed")));
+                o.put("diskTotal", l == null ? null : zeroToNull(l.get("diskTotal")));
+                o.put("uptime", l == null ? null : zeroToNull(l.get("uptime")));
+                o.put("tcpCount", l == null ? null : zeroToNull(l.get("tcpCount")));
+                o.put("udpCount", l == null ? null : zeroToNull(l.get("udpCount")));
+                o.put("probeHistory", probeHistory.getOrDefault(id, Map.of()));
                 o.put("serverIp", n.get("serverIp"));
                 o.put("version", n.get("version"));
                 o.put("probeSupported", ProbeService.supports(n.get("version") == null ? null : n.get("version").toString()));
@@ -82,5 +110,56 @@ public class OverviewService {
             out.add(o);
         }
         return out;
+    }
+
+    /**
+     * 每台机器每个目标最近 PROBE_HISTORY_POINTS 个采样点(按时间正序)。
+     *
+     * 【为什么在总览里一次给全,而不是让前端再调 /monitor/probes】
+     * 卡片上 3 个目标 × 8 台机器 = 24 次请求,而且每次都要重新算一遍分页窗口;
+     * 这里一条 SQL 取完(3 小时内 8 台约 600 行),前端拿到的直接就是能画的数组。
+     */
+    private Map<Long, Map<Integer, List<Map<String, Object>>>> probeHistory(long now) {
+        Map<Long, Map<Integer, List<Map<String, Object>>>> out = new HashMap<>();
+        try {
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT node_id, target_id, ROUND(avg_ms,1) avg, ROUND(loss,1) loss FROM monitor_probe " +
+                            "WHERE gran = 1 AND ts >= ? ORDER BY node_id, target_id, ts",
+                    now - PROBE_HISTORY_SPAN_MS);
+            for (Map<String, Object> r : rows) {
+                long nodeId = ((Number) r.get("node_id")).longValue();
+                int targetId = ((Number) r.get("target_id")).intValue();
+                Map<String, Object> point = new LinkedHashMap<>();
+                point.put("avg", r.get("avg"));
+                point.put("loss", r.get("loss"));
+                List<Map<String, Object>> list = out
+                        .computeIfAbsent(nodeId, k -> new LinkedHashMap<>())
+                        .computeIfAbsent(targetId, k -> new ArrayList<>());
+                list.add(point);
+                // 只要最近的 N 个:多了从头部丢掉(数据量小,ArrayList 头删够用)
+                if (list.size() > PROBE_HISTORY_POINTS) {
+                    list.remove(0);
+                }
+            }
+        } catch (Exception e) {
+            // 历史拿不到不影响总览其它字段,前端会退回用最新一个点画一个块
+        }
+        return out;
+    }
+
+    /** 1.3.0 的节点 os 列是空串,当成「没有」而不是「系统名叫空」 */
+    private static Object blankToNull(Object v) {
+        return v == null || v.toString().trim().isEmpty() ? null : v;
+    }
+
+    /** 0 = 节点没报这一项(老节点 / 读文件失败),输出 null 让前端显示「—」 */
+    private static Object zeroToNull(Object v) {
+        if (v == null) {
+            return null;
+        }
+        if (v instanceof Number && ((Number) v).doubleValue() == 0) {
+            return null;
+        }
+        return v;
     }
 }

@@ -48,6 +48,13 @@ public class MetricCollector {
         long rx, tx;
         int n;
 
+        // 1.4.0 的新字段:不是时间序列,只是「这一分钟里这台机器长什么样」。
+        // 节点每 2 秒报一次,这里取最后一次有效的值;1.3.0 的节点报不出这些,留下默认值 0 / 空。
+        String os = "";
+        int cores, tcpCount, udpCount;
+        double load1, load5, load15;
+        long memUsed, memTotal, diskUsed, diskTotal, uptime;
+
         Bucket(long nodeId, long ts) {
             this.nodeId = nodeId;
             this.ts = ts;
@@ -105,6 +112,45 @@ public class MetricCollector {
             b.rx += dRx;
             b.tx += dTx;
             b.n++;
+            applyHostStats(b, info);
+        }
+    }
+
+    /**
+     * 把 1.4.0 的字段写进这一分钟的桶。
+     *
+     * 【为什么只在「值有效」时才覆盖】节点 2 秒报一次,其中任何一次读到空值(比如 /proc 某一瞬间
+     * 读失败)都不该把这一分钟已经拿到的真实值冲成 0。判断依据:
+     *   - 有 cores = 这台机器至少报了新字段(1.3.0 一定是 0);
+     *   - 内存/硬盘成对出现,总量为 0 视为没报。
+     */
+    private static void applyHostStats(Bucket b, JSONObject info) {
+        String os = info.getString("os");
+        if (os != null && !os.trim().isEmpty()) {
+            b.os = os.trim();
+        }
+        int cores = info.getIntValue("cores");
+        if (cores > 0) {
+            b.cores = cores;
+            b.load1 = info.getDoubleValue("load1");
+            b.load5 = info.getDoubleValue("load5");
+            b.load15 = info.getDoubleValue("load15");
+            b.tcpCount = info.getIntValue("tcpCount");
+            b.udpCount = info.getIntValue("udpCount");
+        }
+        long memTotal = info.getLongValue("memTotal");
+        if (memTotal > 0) {
+            b.memTotal = memTotal;
+            b.memUsed = info.getLongValue("memUsed");
+        }
+        long diskTotal = info.getLongValue("diskTotal");
+        if (diskTotal > 0) {
+            b.diskTotal = diskTotal;
+            b.diskUsed = info.getLongValue("diskUsed");
+        }
+        long uptime = info.getLongValue("uptime");
+        if (uptime > 0) {
+            b.uptime = uptime;
         }
     }
 
@@ -135,12 +181,26 @@ public class MetricCollector {
         }
         try {
             jdbc.batchUpdate(
-                    "INSERT INTO monitor_metric (node_id, gran, ts, cpu_avg, cpu_max, mem_avg, rx, tx, samples) " +
-                            "VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE " +
-                            // 同一分钟写两次(比如重连前后各攒了一个桶)就合并,不覆盖
+                    "INSERT INTO monitor_metric (node_id, gran, ts, cpu_avg, cpu_max, mem_avg, rx, tx, samples, " +
+                            "os, cores, load1, load5, load15, mem_used, mem_total, disk_used, disk_total, uptime, tcp_count, udp_count) " +
+                            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE " +
+                            // 同一分钟写两次(比如重连前后各攒了一个桶)就合并,不覆盖。
+                            // 新字段不是累加量:只有这次真的报上来了才覆盖,否则保留这一分钟里已经拿到的值
                             "cpu_avg=(cpu_avg*samples+VALUES(cpu_avg)*VALUES(samples))/(samples+VALUES(samples))," +
                             "mem_avg=(mem_avg*samples+VALUES(mem_avg)*VALUES(samples))/(samples+VALUES(samples))," +
-                            "cpu_max=GREATEST(cpu_max,VALUES(cpu_max)), rx=rx+VALUES(rx), tx=tx+VALUES(tx), samples=samples+VALUES(samples)",
+                            "cpu_max=GREATEST(cpu_max,VALUES(cpu_max)), rx=rx+VALUES(rx), tx=tx+VALUES(tx), samples=samples+VALUES(samples)," +
+                            "os=IF(VALUES(os) IS NULL OR VALUES(os)='', os, VALUES(os))," +
+                            "cores=IF(VALUES(cores)>0, VALUES(cores), cores)," +
+                            "load1=IF(VALUES(cores)>0, VALUES(load1), load1)," +
+                            "load5=IF(VALUES(cores)>0, VALUES(load5), load5)," +
+                            "load15=IF(VALUES(cores)>0, VALUES(load15), load15)," +
+                            "tcp_count=IF(VALUES(cores)>0, VALUES(tcp_count), tcp_count)," +
+                            "udp_count=IF(VALUES(cores)>0, VALUES(udp_count), udp_count)," +
+                            "mem_used=IF(VALUES(mem_total)>0, VALUES(mem_used), mem_used)," +
+                            "mem_total=IF(VALUES(mem_total)>0, VALUES(mem_total), mem_total)," +
+                            "disk_used=IF(VALUES(disk_total)>0, VALUES(disk_used), disk_used)," +
+                            "disk_total=IF(VALUES(disk_total)>0, VALUES(disk_total), disk_total)," +
+                            "uptime=IF(VALUES(uptime)>0, VALUES(uptime), uptime)",
                     list, list.size(), (ps, b) -> {
                         ps.setLong(1, b.nodeId);
                         ps.setInt(2, GRAN_MIN);
@@ -151,6 +211,22 @@ public class MetricCollector {
                         ps.setLong(7, b.rx);
                         ps.setLong(8, b.tx);
                         ps.setInt(9, b.n);
+                        if (b.os == null || b.os.isEmpty()) {
+                            ps.setString(10, "");
+                        } else {
+                            ps.setString(10, b.os);
+                        }
+                        ps.setInt(11, b.cores);
+                        ps.setDouble(12, b.load1);
+                        ps.setDouble(13, b.load5);
+                        ps.setDouble(14, b.load15);
+                        ps.setLong(15, b.memUsed);
+                        ps.setLong(16, b.memTotal);
+                        ps.setLong(17, b.diskUsed);
+                        ps.setLong(18, b.diskTotal);
+                        ps.setLong(19, b.uptime);
+                        ps.setInt(20, b.tcpCount);
+                        ps.setInt(21, b.udpCount);
                     });
         } catch (Exception e) {
             // 表没建出来等情况:丢掉这一批,不重试、不堆积内存

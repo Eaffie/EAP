@@ -54,6 +54,21 @@ type SystemInfo struct {
 	// 这条正是为那种情况准备的。
 	SingboxInstalled bool `json:"singbox_installed"`
 
+	// ---- 1.4.0 新增:面板「监控」卡片要显示的机器画像 ----
+	// 只增不改:老字段一个都没动,1.3.0 的面板收到这些字段也只是忽略,不影响任何现有功能。
+	// 新节点上任何一项读不到都是 0 / 空串(见 system_stats.go),面板据此显示「—」。
+	OS        string  `json:"os,omitempty"` // 系统名,如 "Ubuntu 22.04.4 LTS"
+	Cores     int     `json:"cores"`        // 逻辑核数(runtime.NumCPU)
+	Load1     float64 `json:"load1"`        // /proc/loadavg 前三个
+	Load5     float64 `json:"load5"`
+	Load15    float64 `json:"load15"`
+	MemUsed   uint64  `json:"memUsed"`   // 字节;MemTotal - MemAvailable
+	MemTotal  uint64  `json:"memTotal"`  // 字节
+	DiskUsed  uint64  `json:"diskUsed"`  // 字节;"/" 分区
+	DiskTotal uint64  `json:"diskTotal"` // 字节;"/" 分区
+	TCPCount  int     `json:"tcpCount"`  // /proc/net/tcp + tcp6 的连接行数
+	UDPCount  int     `json:"udpCount"`  // /proc/net/udp + udp6 的连接行数
+
 	// IPv6Addrs 本机的公网 IPv6(过滤掉链路本地、ULA、回环、文档段、WARP 等),没有就不带
 	IPv6Addrs []string `json:"ipv6_addrs,omitempty"`
 	// Caps 节点程序支持的能力;listen_switch = 认 SwitchServiceAddr 命令
@@ -329,13 +344,26 @@ func (w *WebSocketReporter) collectSystemInfo() SystemInfo {
 	networkStats := getNetworkStats()
 	cpuInfo := getCPUInfo()
 	memoryInfo := getMemoryInfo()
+	// 1.4.0:系统名/核数/负载/内存总量/硬盘/连接数。读不到就是 0,不影响下面任何老字段
+	hostStats := collectHostStats()
 
 	return SystemInfo{
-		Uptime:           getUptime(),
-		BytesReceived:    networkStats.BytesReceived,
-		BytesTransmitted: networkStats.BytesTransmitted,
-		CPUUsage:         cpuInfo.Usage,
-		MemoryUsage:      memoryInfo.Usage,
+		Uptime:            getUptime(),
+		BytesReceived:     networkStats.BytesReceived,
+		BytesTransmitted:  networkStats.BytesTransmitted,
+		CPUUsage:          cpuInfo.Usage,
+		MemoryUsage:       memoryInfo.Usage,
+		OS:                hostStats.OS,
+		Cores:             hostStats.Cores,
+		Load1:             hostStats.Load1,
+		Load5:             hostStats.Load5,
+		Load15:            hostStats.Load15,
+		MemUsed:           hostStats.MemUsed,
+		MemTotal:          hostStats.MemTotal,
+		DiskUsed:          hostStats.DiskUsed,
+		DiskTotal:         hostStats.DiskTotal,
+		TCPCount:          hostStats.TCPCount,
+		UDPCount:          hostStats.UDPCount,
 		SingboxRunning:    isSingboxRunning(),
 		SingboxInstalled:  isSingboxInstalled(),
 		SingboxInstalling: singboxInstallingNow(),

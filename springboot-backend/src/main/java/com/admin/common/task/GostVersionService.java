@@ -40,7 +40,7 @@ public class GostVersionService {
      * 兜底版本:GitHub 读不到、库里也没缓存时用它。
      * 【发版时要跟着 go-gost/main.go 里的 agentVersion 一起改】改这里 + 推 main,面板就知道有新版了。
      */
-    public static final String BUILTIN = "1.3.0";
+    public static final String BUILTIN = "1.4.0";
 
     private static final String RELEASES_API = "https://api.github.com/repos/Eaffie/EAP/releases?per_page=30";
 
