@@ -83,11 +83,11 @@ export const lossLevel = (loss: number | null | undefined): 0 | 1 | 2 | 3 => {
   return 3;
 };
 
-/** 档位 → 颜色;0 档不返回绿色(中性,由调用方决定) */
-export const levelColor = (level: number): string | undefined =>
-  level <= 0 ? undefined : level === 1 ? COLOR_YELLOW : level === 2 ? COLOR_ORANGE : COLOR_RED;
+/** 档位 → 颜色:0 绿 / 1 黄 / 2 橙 / 3 红。正常也要有颜色,"好"就是绿色 */
+export const levelColor = (level: number): string =>
+  level <= 0 ? COLOR_GREEN : level === 1 ? COLOR_YELLOW : level === 2 ? COLOR_ORANGE : COLOR_RED;
 
-/** 正常时圆点用中性灰,异常才上色 */
+/** 只有真的没数据才用中性灰;有数据一律按档位上色 */
 const NEUTRAL_DOT = "#9ca3af";
 
 /** 丢包(不分地区):0% 深绿 / 0-1% 绿 / 1-3% 黄 / 3-8% 橙 / >8% 红 */
@@ -146,8 +146,12 @@ export const fmtUptime = (sec: number) => {
 export const num = (v: unknown): number | null =>
   typeof v === "number" && isFinite(v) ? v : null;
 
-/** 进度条:只有 >85% 用红色报警,其余中性灰(颜色只留给异常) */
-export const barColor = (pct: number) => (pct > 85 ? "#ef4444" : "#94a3b8");
+/** 进度条:<60% 绿 / 60-85% 黄 / >85% 红 */
+export const barColor = (pct: number) => {
+  if (pct > 85) return COLOR_RED;
+  if (pct >= 60) return COLOR_YELLOW;
+  return COLOR_GREEN;
+};
 
 // ==================== 显示开关 ====================
 
@@ -296,10 +300,10 @@ function HistoryDots({ points, color }: { points: ProbePoint[]; color: (p: Probe
 
 type StatsMode = "card" | "monitor";
 
-/** 正常(0 档)圆点用中性灰,异常才上色 —— 页面上的颜色只留给异常 */
+/** 圆点颜色:有数据就按延迟档位上色(快=绿),只有没数据才灰 */
 const dotColor = (avg: number | null, region?: string | null): string => {
-  const lv = delayLevel(avg, region);
-  return lv === 0 ? NEUTRAL_DOT : delayColor(avg, region);
+  if (avg == null || !isFinite(avg)) return NEUTRAL_DOT;
+  return delayColor(avg, region);
 };
 
 /**
