@@ -71,6 +71,10 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
     @Resource
     private TunnelMapper tunnelMapper;
 
+    /** 只为卡片上的「线路总数」数一下行数 */
+    @Resource
+    private com.admin.mapper.InboundLineMapper inboundLineMapper;
+
     
     // @Lazy 打破循环:NodeServiceImpl → NodePurgeService → ForwardServiceImpl → UserTunnelServiceImpl → NodeService
     @org.springframework.beans.factory.annotation.Autowired
@@ -112,6 +116,17 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
     public R getAllNodes() {
         List<Node> nodeList = this.list();
         hideNodeSecrets(nodeList);
+        // 线路总数(直连 + 中转):卡片上一个数字就够,一次查全表在内存里数(node 和 line 都是几十行)
+        java.util.Map<Long, Integer> lineCount = new java.util.HashMap<>();
+        for (com.admin.entity.InboundLine line : inboundLineMapper.selectList(null)) {
+            if (line.getNodeId() == null) {
+                continue;
+            }
+            lineCount.merge(line.getNodeId(), 1, Integer::sum);
+        }
+        for (Node n : nodeList) {
+            n.setLineTotal(lineCount.getOrDefault(n.getId(), 0));
+        }
         // 带上节点上报的 sing-box 运行状态,让前端能区分「节点在线」和「协议可用」
         for (Node n : nodeList) {
             n.setSingboxRunning(com.admin.common.utils.WebSocketServer.getSingboxRunning(n.getId()));

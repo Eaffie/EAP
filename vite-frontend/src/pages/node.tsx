@@ -76,6 +76,7 @@ interface Node {
   tls?: number;  // 0 关 1 开
   socks?: number; // 0 关 1 开
   status: number; // 1: 在线, 0: 离线
+  lineTotal?: number; // 这台机器的线路总数(直连 + 中转)
   connectionStatus: 'online' | 'offline';
   systemInfo?: {
     cpuUsage: number;
@@ -1477,6 +1478,13 @@ export default function NodePage() {
                     </div>
                     <div className="flex flex-col items-end gap-0.5 shrink-0">
                       <div className="flex items-center gap-1">
+                        {/* 线路总数(直连 + 中转),鼠标移上去看说明 */}
+                        <span
+                          className="text-xs font-mono tabular-nums text-default-500 cursor-help"
+                          title={`这台机器共 ${node.lineTotal ?? 0} 条线路（直连 + 中转）`}
+                        >
+                          {node.lineTotal ?? 0}
+                        </span>
                         <Chip 
                           color={node.connectionStatus === 'online' ? 'success' : 'danger'} 
                           variant="flat" 

@@ -76,6 +76,13 @@ public class Node extends BaseEntity {
     @com.baomidou.mybatisplus.annotation.TableField(exist = false)
     private Boolean canSwitchListen;
 
+    /**
+     * 这台机器当前的线路总数(直连 + 中转 = inbound_line 里 node_id 是它的行数)。
+     * 只给卡片上标个数字,不入库。
+     */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private Integer lineTotal;
+
     private String version;
 
     private Integer portSta;
