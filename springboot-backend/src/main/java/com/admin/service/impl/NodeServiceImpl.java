@@ -72,8 +72,9 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
     private TunnelMapper tunnelMapper;
 
     
-    @Resource
-    
+    // @Lazy 打破循环:NodeServiceImpl → NodePurgeService → ForwardServiceImpl → UserTunnelServiceImpl → NodeService
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
     private NodePurgeService nodePurgeService;
 
     @Resource
