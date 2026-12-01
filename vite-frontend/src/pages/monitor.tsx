@@ -81,9 +81,14 @@ const fmtUptime = (sec: number) => {
 function MetricRow({ label, pct, detail }: { label: string; pct: number | null; detail?: string | null }) {
   if (pct == null) {
     return (
-      <div className="flex items-baseline justify-between">
-        <span className="text-[11px] text-default-500">{label}</span>
-        <span className="text-[11px] text-default-400">—</span>
+      <div>
+        <div className="flex items-baseline justify-between">
+          <span className="text-[11px] text-default-500">{label}</span>
+          <span className="text-[11px] text-default-400">—</span>
+        </div>
+        {detail ? (
+          <div className="mt-0.5 truncate text-[10px] text-default-400" title={detail}>{detail}</div>
+        ) : null}
       </div>
     );
   }
@@ -207,7 +212,7 @@ function Overview({ ver, onChart, onMeta }: { ver: number; onChart: (n: any) => 
                 <MetricRow
                   label="流量"
                   pct={trafficPct}
-                  detail={quota ? `${fmtGb(cycleUsed)} / ${n.quotaGb} GB · ${reset}` : `${fmtGb(cycleUsed)} · ${reset}`}
+                  detail={quota ? `${fmtGb(cycleUsed)} / ${n.quotaGb} GB · ${reset}` : `${fmtGb(cycleUsed)} / 不限额度 · ${reset}`}
                 />
               </div>
 

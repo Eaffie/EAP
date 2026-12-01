@@ -79,19 +79,24 @@ public class OverviewService {
             o.put("txRate", l == null ? null : l.get("txRate"));
             o.put("probes", probes.getOrDefault(id, List.of()));
             if (!publicOnly) {
-                // 1.4.0 的机器画像:拿不到(null)= 前端显示「—」
+                // 1.4.0 的机器画像。
+                // 【「有没有报」看 cores,不看值本身】负载 0.00、TCP 0 都是合法数据(机器真的闲着),
+                // 用「等于 0 就算没报」会把它们显示成「—」。cores 只有 1.4.0 及以上才会报,
+                // 拿它当整批字段的开关:有 cores 就原样给(哪怕全是 0),没有就全给 null 让前端显示「—」。
+                boolean hasStat = l != null && l.get("cores") != null && ((Number) l.get("cores")).longValue() > 0;
                 o.put("os", l == null ? null : blankToNull(l.get("os")));
-                o.put("cores", l == null ? null : zeroToNull(l.get("cores")));
-                o.put("load1", l == null ? null : zeroToNull(l.get("load1")));
-                o.put("load5", l == null ? null : zeroToNull(l.get("load5")));
-                o.put("load15", l == null ? null : zeroToNull(l.get("load15")));
-                o.put("memUsed", l == null ? null : zeroToNull(l.get("memUsed")));
-                o.put("memTotal", l == null ? null : zeroToNull(l.get("memTotal")));
-                o.put("diskUsed", l == null ? null : zeroToNull(l.get("diskUsed")));
-                o.put("diskTotal", l == null ? null : zeroToNull(l.get("diskTotal")));
+                o.put("cores", hasStat ? l.get("cores") : null);
+                o.put("load1", hasStat ? l.get("load1") : null);
+                o.put("load5", hasStat ? l.get("load5") : null);
+                o.put("load15", hasStat ? l.get("load15") : null);
+                o.put("memUsed", hasStat ? l.get("memUsed") : null);
+                o.put("memTotal", hasStat ? l.get("memTotal") : null);
+                o.put("diskUsed", hasStat ? l.get("diskUsed") : null);
+                o.put("diskTotal", hasStat ? l.get("diskTotal") : null);
+                o.put("tcpCount", hasStat ? l.get("tcpCount") : null);
+                o.put("udpCount", hasStat ? l.get("udpCount") : null);
+                // uptime 是 1.3.0 就有的老字段,一直有值;0 只可能是没读到
                 o.put("uptime", l == null ? null : zeroToNull(l.get("uptime")));
-                o.put("tcpCount", l == null ? null : zeroToNull(l.get("tcpCount")));
-                o.put("udpCount", l == null ? null : zeroToNull(l.get("udpCount")));
                 o.put("probeHistory", probeHistory.getOrDefault(id, Map.of()));
                 o.put("serverIp", n.get("serverIp"));
                 o.put("version", n.get("version"));
