@@ -46,4 +46,25 @@ public class NodeUpdateDto {
     private Integer http;
     private Integer tls;
     private Integer socks;
+
+    /** 地区:hk / jp / sg / us / eu。null = 不改,空串 = 清空 */
+    private String region;
+
+    /** 到期日 2026-12-31。null = 不改,空串 = 清空 */
+    private String expireDate;
+
+    /** 月流量额度(GB)。null = 不改,空串 = 不限 */
+    private String quotaGb;
+
+    /** 每月几号重置流量(1-31),null = 不改 */
+    private Integer resetDay;
+
+    /** both / out / max,null = 不改 */
+    private String trafficMode;
+
+    /** 是否在公开状态页显示,null = 不改 */
+    private Boolean publicShow;
+
+    /** 状态页上的名字。null = 不改,空串 = 用转发机名 */
+    private String publicName;
 } 

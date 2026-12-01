@@ -12,11 +12,14 @@ import { Dropdown, DropdownTrigger, DropdownMenu, DropdownItem } from "@heroui/d
 import { RadioGroup, Radio } from "@heroui/radio";
 import { Spinner } from "@heroui/spinner";
 import { Alert } from "@heroui/alert";
-import { Progress } from "@heroui/progress";
 import toast from 'react-hot-toast';
 import { copyTextToClipboard } from "@/utils/clipboard";
 import axios from 'axios';
 import NodeMonitorModal from "@/components/node-monitor";
+import {
+  NodeStats, NodeTitle, NodeSubLine,
+  type MonitorNode,
+} from "@/components/node-metrics";
 
 // 视图偏好(卡片 / 列表)存在浏览器里,下次进来还是上次选的那个;搜索词不存
 const NODE_VIEW_KEY = 'eap:node-view';
@@ -41,7 +44,9 @@ import {
   pushNodeConfig,
   getDnsAccounts,
   getDnsZones,
-  pointDnsRecord
+  pointDnsRecord,
+  getMonitorOverview,
+  getMonitorSettings
 } from "@/api";
 
 interface Node {
@@ -77,6 +82,17 @@ interface Node {
   socks?: number; // 0 关 1 开
   status: number; // 1: 在线, 0: 离线
   lineTotal?: number; // 这台机器的线路总数(直连 + 中转)
+  /** 地区(手填):hk / jp / sg / us / eu;空 = 其他档,只影响监控配色 */
+  region?: string | null;
+  /** 到期 / 额度(原监控页「到期 / 额度」弹窗,现在在编辑转发机里填) */
+  expireDate?: string | null;
+  quotaGb?: number | null;
+  resetDay?: number | null;
+  trafficMode?: string | null;
+  publicShow?: number | null;
+  publicName?: string | null;
+  /** /monitor/overview 里这台机器的监控字段(拿到才有指标区,拿不到整块隐藏) */
+  monitor?: MonitorNode;
   connectionStatus: 'online' | 'offline';
   systemInfo?: {
     cpuUsage: number;
@@ -103,6 +119,14 @@ interface NodeForm {
   http: number; // 0 关 1 开
   tls: number;  // 0 关 1 开
   socks: number; // 0 关 1 开
+  // 「监控与额度」tab:和转发机一起保存(node/update)
+  region: string;       // '' = 不设(按其他档配色)
+  expireDate: string;   // '' = 不提醒
+  quotaGb: string;      // '' = 不限
+  resetDay: string;     // 1-31
+  trafficMode: string;  // both / out / max
+  publicShow: boolean;  // 状态页是否显示
+  publicName: string;   // '' = 用转发机名
 }
 
 export default function NodePage() {
@@ -151,8 +175,21 @@ export default function NodePage() {
     portEnd: 65535,
     http: 0,
     tls: 0,
-    socks: 0
+    socks: 0,
+    region: '',
+    expireDate: '',
+    quotaGb: '',
+    resetDay: '1',
+    trafficMode: 'both',
+    publicShow: true,
+    publicName: ''
   });
+  // 编辑弹窗的两个 tab:基本 / 监控与额度(新增时只有基本)
+  const [editTab, setEditTab] = useState<'basic' | 'meta'>('basic');
+  // 监控数据:nodeId → /monitor/overview 的那一条。拿不到就是空对象,卡片不渲染监控区
+  const [monitorById, setMonitorById] = useState<Record<number, MonitorNode>>({});
+  // 监控设置(显示哪些模块的开关)。拿不到按默认全开
+  const [showSettings, setShowSettings] = useState<Record<string, string> | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   // 卡片 / 列表视图(默认卡片)
@@ -360,7 +397,42 @@ export default function NodePage() {
     }
   };
 
-  // 加载转发机列表
+  /**
+   * 卡片上的监控区(CPU/内存/硬盘/流量/网速/累计/三网)全部来自 /monitor/overview。
+   * 拉不到就保持空 map —— 卡片只少这一块,不报错、不留空卡片。
+   */
+  const loadMonitorData = async () => {
+    try {
+      const res: any = await getMonitorOverview();
+      if (res.code === 0) {
+        const map: Record<number, MonitorNode> = {};
+        for (const n of (res.data || [])) map[Number(n.id)] = n as MonitorNode;
+        setMonitorById(map);
+      }
+    } catch {
+      // 监控服务挂了不影响转发机页其它功能
+    }
+  };
+
+  /** 监控设置里的「显示哪些模块」开关;拿不到按默认全开 */
+  const loadShowSettings = async () => {
+    try {
+      const res: any = await getMonitorSettings();
+      if (res.code === 0 && res.data) setShowSettings(res.data);
+    } catch {
+      // 同上
+    }
+  };
+
+  // 监控数据 30 秒刷一次(和监控页一个节奏),显示开关只在进页面时读一次
+  useEffect(() => {
+    loadShowSettings();
+    loadMonitorData();
+    const timer = setInterval(loadMonitorData, 30000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // 转发机列表
   const loadNodes = async () => {
     setLoading(true);
     getInboundList()
@@ -618,14 +690,6 @@ export default function NodePage() {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
   };
 
-  // 获取进度条颜色
-  const getProgressColor = (value: number, offline = false): "default" | "primary" | "secondary" | "success" | "warning" | "danger" => {
-    if (offline) return "default";
-    if (value <= 50) return "success";
-    if (value <= 80) return "warning";
-    return "danger";
-  };
-
   // 卡片 / 列表上显示的主 IP:入口IP 取第一个(多 IP 时第一个才是主用),没填才退回服务器IP
   const nodeMainIp = (node: Node): string =>
     (node.ip || '').split(',')[0].trim() || (node.serverIp || '').trim() || '-';
@@ -688,18 +752,11 @@ export default function NodePage() {
   // 这台机器到底有没有 IPv6 地址(和「开没开双栈监听」是两回事):
   //   ① 库里存的 server_ipv6(车主手填,或节点上报后后端自动写进去的)
   //   ② 节点这次上报的公网 v6(reportedIpv6,不入库,面板刚重启还没落库时靠它兜底)
-  // 两个都没有才算没有。Chip 上的 ●/○ 仍然只表示双栈开没开。
+  // 两个都没有才算没有。Chip 上的 ●/○ 仍然只表示双栈开没开;卡片副行直接显示完整地址
   const v6Addr = (node: Node): string =>
     (node.serverIpv6 || '').trim()
     || (node.reportedIpv6 || []).map(x => (x || '').trim()).find(Boolean)
     || '';
-
-  // 卡片右上角小字:有地址就摆地址,没有就说「无」
-  const v6Short = (node: Node): string => {
-    const addr = v6Addr(node);
-    if (!addr) return 'v6 无';
-    return `v6 ${addr.length > 20 ? `${addr.slice(0, 20)}…` : addr}`;
-  };
 
   // 列表里的「⋯」菜单分发:key → 原来那些 handler(handler 本身一个没改)
   const runRowAction = (key: string, node: Node) => {
@@ -909,6 +966,7 @@ export default function NodePage() {
   const handleEdit = (node: Node) => {
     setDialogTitle('编辑转发机');
     setIsEdit(true);
+    setEditTab('basic');
     setForm({
       id: node.id,
       name: node.name,
@@ -921,7 +979,14 @@ export default function NodePage() {
       portEnd: node.portEnd,
       http: typeof node.http === 'number' ? node.http : 1,
       tls: typeof node.tls === 'number' ? node.tls : 1,
-      socks: typeof node.socks === 'number' ? node.socks : 1
+      socks: typeof node.socks === 'number' ? node.socks : 1,
+      region: node.region || '',
+      expireDate: (node.expireDate || '').slice(0, 10),
+      quotaGb: node.quotaGb ? String(node.quotaGb) : '',
+      resetDay: String(node.resetDay || 1),
+      trafficMode: node.trafficMode || 'both',
+      publicShow: node.publicShow !== 0,
+      publicName: node.publicName || ''
     });
     const offline = node.connectionStatus !== 'online';
     setProtocolDisabled(offline);
@@ -1144,9 +1209,18 @@ export default function NodePage() {
               portEnd: form.portEnd,
               http: form.http,
               tls: form.tls,
-              socks: form.socks
+              socks: form.socks,
+              region: form.region,
+              expireDate: form.expireDate || null,
+              quotaGb: form.quotaGb ? Number(form.quotaGb) : null,
+              resetDay: Number(form.resetDay) || 1,
+              trafficMode: form.trafficMode,
+              publicShow: form.publicShow ? 1 : 0,
+              publicName: form.publicName.trim() || null
             } : n
           ));
+          // 额度/地区变了,卡片上的监控区(额度条、三网配色)要跟着刷新
+          loadMonitorData();
         } else {
           loadNodes();
         }
@@ -1252,8 +1326,16 @@ export default function NodePage() {
       portEnd: 65535,
       http: 0,
       tls: 0,
-      socks: 0
+      socks: 0,
+      region: '',
+      expireDate: '',
+      quotaGb: '',
+      resetDay: '1',
+      trafficMode: 'both',
+      publicShow: true,
+      publicName: ''
     });
+    setEditTab('basic');
     setErrors({});
   };
 
@@ -1402,7 +1484,7 @@ export default function NodePage() {
                           <Button
                             size="sm"
                             variant="flat"
-                            color="success"
+                            color="default"
                             className="min-w-0 h-7 px-2 text-xs"
                             isLoading={node.copyLoading}
                             onPress={() => handleCopyInstallCommand(node)}
@@ -1412,7 +1494,7 @@ export default function NodePage() {
                           <Button
                             size="sm"
                             variant="flat"
-                            color="primary"
+                            color="default"
                             className="min-w-0 h-7 px-2 text-xs"
                             onPress={() => handleEdit(node)}
                           >
@@ -1432,19 +1514,18 @@ export default function NodePage() {
                               aria-label={`${node.name} 的更多操作`}
                               onAction={(key) => runRowAction(String(key), node)}
                             >
-                              <DropdownItem key="monitor" className="text-secondary">监控</DropdownItem>
-                              <DropdownItem key="repush" className="text-warning">重推配置</DropdownItem>
-                              <DropdownItem key="point" className="text-primary">换 IP</DropdownItem>
+                              <DropdownItem key="monitor">监控</DropdownItem>
+                              <DropdownItem key="repush">重推配置</DropdownItem>
+                              <DropdownItem key="point">换 IP</DropdownItem>
                               <DropdownItem
                                 key="ipv6"
-                                className={node.ipv6Dual === 1 ? 'text-warning' : 'text-primary'}
                                 isDisabled={node.canSwitchListen === false}
                               >
                                 {node.ipv6Dual === 1 ? '关闭 IPv6' : '开启 IPv6'}
                               </DropdownItem>
                               {/* 停服:三个档位(只停服务 / 清空本机 / 连面板一起清),排在删除前面 */}
-                              <DropdownItem key="stop" className="text-warning">停服</DropdownItem>
-                              <DropdownItem key="delete" color="danger" className="text-danger">删除</DropdownItem>
+                              <DropdownItem key="stop">停服</DropdownItem>
+                              <DropdownItem key="delete">删除</DropdownItem>
                             </DropdownMenu>
                           </Dropdown>
                         </span>
@@ -1456,72 +1537,59 @@ export default function NodePage() {
             </table>
           </div>
         ) : (
-          /* 卡片宽度跟着内容走:flex-wrap + 每张卡 w-fit,不再被网格列拉满(右边会空一大片) */
-          <div className="flex flex-wrap items-start gap-3">
+          /* 固定卡片宽度(不随内容伸缩):一排几张一样宽,同一行一样高,数字不会被挤断 */
+          <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, 22rem)" }}>
             {filteredNodes.map((node) => {
               const online = node.connectionStatus === 'online';
-              const sys = online ? node.systemInfo : null;
               const v6on = node.ipv6Dual === 1;
               const extraIp = nodeIpExtra(node);
+              const monitor = monitorById[node.id];
               return (
               <Card 
                 key={node.id} 
-                className="w-fit max-w-[22rem] shadow-sm border border-divider hover:shadow-md transition-shadow duration-200"
+                className="h-full w-[22rem] shadow-sm border border-divider hover:shadow-md transition-shadow duration-200"
               >
                 <CardHeader className="pb-1 pt-3 px-3">
-                  <div className="flex justify-between items-start w-full gap-2">
-                    <div className="flex-1 min-w-0">
-                      <h3 className="font-semibold text-foreground truncate text-sm" title={node.name}>🖥 {node.name}</h3>
-                      <p className="font-mono text-xs text-default-500 truncate" title={node.ip || ''}>
-                        {nodeMainIp(node)}{extraIp > 0 ? ` +${extraIp}` : ''}
-                      </p>
-                    </div>
-                    <div className="flex flex-col items-end gap-0.5 shrink-0">
-                      <div className="flex items-center gap-1">
-                        {/* 线路总数(直连 + 中转),鼠标移上去看说明 */}
-                        <span
-                          className="text-xs font-mono tabular-nums text-default-500 cursor-help"
-                          title={`这台机器共 ${node.lineTotal ?? 0} 条线路（直连 + 中转）`}
-                        >
-                          {node.lineTotal ?? 0}
-                        </span>
-                        <Chip 
-                          color={node.connectionStatus === 'online' ? 'success' : 'danger'} 
-                          variant="flat" 
-                          size="sm"
-                          className="text-xs"
-                        >
-                          {node.connectionStatus === 'online' ? '在线' : '离线'}
-                        </Chip>
-                        {/* IPv6 从原来的大方块降级成标题栏上的小 Chip;点了还是走原来那个确认框 */}
-                        <Button
-                          size="sm"
-                          variant="flat"
-                          color={v6on ? 'success' : 'default'}
-                          className="min-w-0 min-h-6 h-6 px-2 text-[11px] gap-0.5"
-                          isDisabled={node.canSwitchListen === false}
-                          isLoading={node.ipv6Loading}
-                          title={ipv6Hint(node)}
-                          onPress={() => setIpv6Confirm({ node, enable: !v6on })}
-                        >
-                          IPv6<span className="text-[9px] leading-none">{v6on ? '●' : '○'}</span>
-                        </Button>
-                        {/* 版本号也挪到这一行:旧版本是橙色可点的升级按钮(节点端自更新),最新就是灰色小 Chip */}
-                        {renderVersionChip(node)}
-                      </div>
-                      {/* 有没有 IPv6 只按「有没有地址」显示:有就摆地址,没有就「v6 无」;
-                          双栈开没开只看上面那个 Chip 的 ●/○ */}
-                      <div
-                        className="max-w-[11rem] min-w-0 truncate text-[10px] text-default-500"
-                        title={v6Addr(node) || '这台机器没有公网 IPv6'}
+                  <div className="flex w-full items-start justify-between gap-2">
+                    {/* ① 国旗 + 机器名;在线圆点在名字左边,和监控页一致 */}
+                    <NodeTitle name={node.name} region={node.region} online={online} />
+                    {/* 右上角:线路数 / 在线 / IPv6 / 版本号 —— 行为和位置都不变,只是统一不换行 */}
+                    <div className="flex shrink-0 items-center gap-1 whitespace-nowrap">
+                      {/* 线路总数(直连 + 中转),鼠标移上去看说明 */}
+                      <span
+                        className="text-xs font-mono tabular-nums text-default-500 cursor-help"
+                        title={`这台机器共 ${node.lineTotal ?? 0} 条线路（直连 + 中转）`}
                       >
-                        {v6Short(node)}
-                      </div>
+                        {node.lineTotal ?? 0}
+                      </span>
+                      <Chip 
+                        color={node.connectionStatus === 'online' ? 'success' : 'danger'} 
+                        variant="flat" 
+                        size="sm"
+                        className="text-xs"
+                      >
+                        {node.connectionStatus === 'online' ? '在线' : '离线'}
+                      </Chip>
+                      {/* IPv6 从原来的大方块降级成标题栏上的小 Chip;点了还是走原来那个确认框 */}
+                      <Button
+                        size="sm"
+                        variant="flat"
+                        color={v6on ? 'success' : 'default'}
+                        className="min-w-0 min-h-6 h-6 px-2 text-[11px] gap-0.5"
+                        isDisabled={node.canSwitchListen === false}
+                        isLoading={node.ipv6Loading}
+                        title={ipv6Hint(node)}
+                        onPress={() => setIpv6Confirm({ node, enable: !v6on })}
+                      >
+                        IPv6<span className="text-[9px] leading-none">{v6on ? '●' : '○'}</span>
+                      </Button>
+                      {/* 版本号也挪到这一行:旧版本是橙色可点的升级按钮(节点端自更新),最新就是灰色小 Chip */}
+                      {renderVersionChip(node)}
                     </div>
                   </div>
                 </CardHeader>
 
-                <CardBody className="pt-0 pb-3 px-3">
+                <CardBody className="flex h-full flex-1 flex-col gap-2 pt-0 pb-3 px-3">
                   {/* 「在线」只代表 gost 活着。sing-box 是另一个服务,它挂了这里照样绿,
                       但那台机上的协议全都用不了 —— 必须单独标出来 */}
                   {node.connectionStatus === 'online' && node.singboxRunning === false
@@ -1553,91 +1621,52 @@ export default function NodePage() {
                       </div>
                     )
                   )}
-                  {/* CPU / 内存:标签 + 窄条(w-12)+ 百分比 三者紧贴(组内 gap-1),两组之间 gap-6 拉开 */}
-                  <div className="flex items-center gap-6 mb-2 text-xs">
-                    <div className="flex items-center gap-1">
-                      <span className="shrink-0 text-default-500">CPU</span>
-                      <Progress
-                        value={usageValue(node, 'cpu')}
-                        color={getProgressColor(usageValue(node, 'cpu'), !online)}
-                        size="sm"
-                        aria-label="CPU使用率"
-                        classNames={{ base: 'w-12 shrink-0', track: 'h-1.5' }}
-                      />
-                      <span className="w-11 shrink-0 text-right font-mono tabular-nums">{usageText(node, 'cpu')}</span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <span className="shrink-0 text-default-500">内存</span>
-                      <Progress
-                        value={usageValue(node, 'memory')}
-                        color={getProgressColor(usageValue(node, 'memory'), !online)}
-                        size="sm"
-                        aria-label="内存使用率"
-                        classNames={{ base: 'w-12 shrink-0', track: 'h-1.5' }}
-                      />
-                      <span className="w-11 shrink-0 text-right font-mono tabular-nums">{usageText(node, 'memory')}</span>
-                    </div>
-                  </div>
+                  {/* ② 副行:v4 · v6 · 系统图标 · 运行 X 天(同一行,放不下省略号,绝不换行) */}
+                  <NodeSubLine
+                    ip={nodeMainIp(node)}
+                    extra={extraIp}
+                    ipv6={v6Addr(node)}
+                    os={monitor?.os}
+                    uptime={monitor?.uptime}
+                    settings={showSettings}
+                  />
 
-                  {/* 上传 / 下载:和下面流量行同一套结构 —— 定宽标签 + 定宽数字 + 单位,
-                      两行标签列宽一致,所以 上传/下载/上行/下行 四个数字上下左右都对齐;
-                      标签↔数字 gap-0.5,看起来是一体的 */}
-                  <div className="flex flex-wrap items-center gap-4 text-xs mb-1">
-                    <span className="flex items-center gap-0.5">
-                      <span className="inline-block w-8 text-default-500">上传</span>
-                      <span className="text-default-600">{sizeCell(sys ? formatSpeed(sys.uploadSpeed) : '-')}</span>
-                    </span>
-                    <span className="flex items-center gap-0.5">
-                      <span className="inline-block w-8 text-default-500">下载</span>
-                      <span className="text-default-600">{sizeCell(sys ? formatSpeed(sys.downloadSpeed) : '-')}</span>
-                    </span>
-                  </div>
-
-                  {/* 上下行流量:全部靠左紧凑排(版本已挪到标题栏,这一行只剩两段) */}
-                  <div className="flex flex-wrap items-center gap-4 text-xs mb-2.5">
-                    <span className="flex items-center gap-0.5">
-                      <span className="inline-block w-8 text-default-500">上行</span>
-                      <span className="text-primary">{sizeCell(sys ? formatTraffic(sys.uploadTraffic) : '-')}</span>
-                    </span>
-                    <span className="flex items-center gap-0.5">
-                      <span className="inline-block w-8 text-default-500">下行</span>
-                      <span className="text-success">{sizeCell(sys ? formatTraffic(sys.downloadTraffic) : '-')}</span>
-                    </span>
-                  </div>
+                  {/* ③④⑤ 监控区:指标条 / 网速累计 / 三网 —— 和监控页总览同一个组件、同一套阈值。
+                      /monitor/overview 没拉到(monitor 为空)整块不渲染,卡片不会空一块 */}
+                  <NodeStats m={monitor} settings={showSettings} />
 
                   {/* 操作按钮:7 个动作两行四列(安装/编辑/监控/重推 → 换IP/停服/删除)。
-                      「停服」和「删除」同一行、紧挨着(停服在前),「删除」始终最后一个,
-                      不会再有「删除」独占一行。四列正好把卡片右边的空白用上。
-                      按钮宽各自按两字文字自适应(w-fit 的网格),不加 flex-1 —— 卡片因此能变窄、一行多排一台 */}
-                  <div className="grid w-fit grid-cols-4 gap-1.5">
+                      统一浅灰扁平(default/flat),不用 7 种颜色 —— 颜色只留给异常,
+                      删除的危险性靠点开后的红色二次确认框表达 */}
+                  <div className="mt-auto grid grid-cols-4 gap-1.5 pt-0.5">
                     <Button
                       size="sm"
                       variant="flat"
-                      color="success"
+                      color="default"
                       title="安装命令"
                       onPress={() => handleCopyInstallCommand(node)}
                       isLoading={node.copyLoading}
-                      className="min-h-7 h-7 px-2 text-xs"
+                      className="min-h-7 h-7 px-2 text-xs whitespace-nowrap"
                     >
                       安装
                     </Button>
                     <Button
                       size="sm"
                       variant="flat"
-                      color="primary"
+                      color="default"
                       title="编辑"
                       onPress={() => handleEdit(node)}
-                      className="min-h-7 h-7 px-2 text-xs"
+                      className="min-h-7 h-7 px-2 text-xs whitespace-nowrap"
                     >
                       编辑
                     </Button>
                     <Button
                       size="sm"
                       variant="flat"
-                      color="secondary"
+                      color="default"
                       title="监控"
                       onPress={() => setMonitorNode(node)}
-                      className="min-h-7 h-7 px-2 text-xs"
+                      className="min-h-7 h-7 px-2 text-xs whitespace-nowrap"
                     >
                       监控
                     </Button>
@@ -1646,11 +1675,11 @@ export default function NodePage() {
                     <Button
                       size="sm"
                       variant="flat"
-                      color="warning"
+                      color="default"
                       title="重推配置"
                       onPress={() => handleRepush(node)}
                       isLoading={repushing === node.id}
-                      className="min-h-7 h-7 px-2 text-xs"
+                      className="min-h-7 h-7 px-2 text-xs whitespace-nowrap"
                     >
                       重推
                     </Button>
@@ -1658,32 +1687,31 @@ export default function NodePage() {
                     <Button
                       size="sm"
                       variant="flat"
-                      color="primary"
+                      color="default"
                       title="换 IP(改这台机器的 IP,并把域名 A 记录指过去)"
                       onPress={() => openPoint(node)}
-                      className="min-h-7 h-7 px-2 text-xs"
+                      className="min-h-7 h-7 px-2 text-xs whitespace-nowrap"
                     >
                       换IP
                     </Button>
-                    {/* 停服:三个档位(停服务 / 清空本机 / 连面板一起清),和实心红「删除」区分开 ——
-                        空心 warning(flat),点了先选档位再二次确认 */}
+                    {/* 停服:三个档位(停服务 / 清空本机 / 连面板一起清),点了先选档位再二次确认 */}
                     <Button
                       size="sm"
                       variant="flat"
-                      color="warning"
+                      color="default"
                       title="停服(可选:只关端口 / 清空本机 / 连面板数据一起清)"
                       onPress={() => handleStop(node)}
-                      className="min-h-7 h-7 px-2 text-xs"
+                      className="min-h-7 h-7 px-2 text-xs whitespace-nowrap"
                     >
                       停服
                     </Button>
                     <Button
                       size="sm"
                       variant="flat"
-                      color="danger"
+                      color="default"
                       title="删除"
                       onPress={() => handleDelete(node)}
-                      className="min-h-7 h-7 px-2 text-xs"
+                      className="min-h-7 h-7 px-2 text-xs whitespace-nowrap"
                     >
                       删除
                     </Button>
@@ -1706,7 +1734,31 @@ export default function NodePage() {
         >
           <ModalContent>
             <ModalHeader>{dialogTitle}</ModalHeader>
+            {/* 编辑分两个 tab:基本(机器/端口/协议) / 监控与额度(地区、到期、额度、状态页) */}
+            {isEdit && (
+              <div className="flex gap-1 px-6 pb-1">
+                <Button
+                  size="sm"
+                  variant={editTab === 'basic' ? 'solid' : 'flat'}
+                  color={editTab === 'basic' ? 'primary' : 'default'}
+                  className="min-w-0 h-8 px-3 text-xs"
+                  onPress={() => setEditTab('basic')}
+                >
+                  基本
+                </Button>
+                <Button
+                  size="sm"
+                  variant={editTab === 'meta' ? 'solid' : 'flat'}
+                  color={editTab === 'meta' ? 'primary' : 'default'}
+                  className="min-w-0 h-8 px-3 text-xs"
+                  onPress={() => setEditTab('meta')}
+                >
+                  监控与额度
+                </Button>
+              </div>
+            )}
             <ModalBody>
+              {(!isEdit || editTab === 'basic') && (
               <div className="space-y-4">
                 <Input
                   label="转发机名称"
@@ -1918,6 +1970,92 @@ export default function NodePage() {
                         className="mt-4"
                       />
               </div>
+              )}
+
+              {/* 监控与额度:原来在监控页「到期 / 额度」弹窗里的 6 项 + 地区,现在跟转发机一起保存 */}
+              {isEdit && editTab === 'meta' && (
+                <div className="space-y-4">
+                  <Select
+                    label="地区"
+                    placeholder="不填按「欧洲·其他」配色"
+                    selectedKeys={[form.region || 'none']}
+                    onSelectionChange={(keys) => {
+                      const k = Array.from(keys)[0];
+                      setForm(prev => ({ ...prev, region: k === 'none' ? '' : String(k) }));
+                    }}
+                    variant="bordered"
+                    description="只用来给三网延迟配色(各地机房到国内延迟差好几倍)。留空 = 按「欧洲·其他」档,不报错。不做 IP 自动识别"
+                  >
+                    <SelectItem key="none">不设(按欧洲·其他配色)</SelectItem>
+                    <SelectItem key="hk">香港</SelectItem>
+                    <SelectItem key="jp">日本</SelectItem>
+                    <SelectItem key="sg">新加坡·韩国·台湾</SelectItem>
+                    <SelectItem key="us">美国</SelectItem>
+                    <SelectItem key="eu">欧洲·其他</SelectItem>
+                  </Select>
+
+                  <Input
+                    type="date"
+                    label="VPS 到期日"
+                    description="填了才会提醒;留空 = 不提醒"
+                    value={form.expireDate}
+                    onValueChange={(v) => setForm(prev => ({ ...prev, expireDate: v }))}
+                    variant="bordered"
+                  />
+
+                  <Input
+                    type="number"
+                    label="月流量额度(GB)"
+                    description="留空 = 不限,不提醒;填了卡片上会显示额度条"
+                    value={form.quotaGb}
+                    onValueChange={(v) => setForm(prev => ({ ...prev, quotaGb: v }))}
+                    variant="bordered"
+                  />
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input
+                      type="number"
+                      label="每月几号重置"
+                      min={1}
+                      max={31}
+                      value={form.resetDay || '1'}
+                      onValueChange={(v) => setForm(prev => ({ ...prev, resetDay: v }))}
+                      variant="bordered"
+                    />
+                    <Select
+                      label="怎么算"
+                      selectedKeys={[form.trafficMode || 'both']}
+                      onSelectionChange={(k) => setForm(prev => ({ ...prev, trafficMode: String(Array.from(k)[0] || 'both') }))}
+                      variant="bordered"
+                    >
+                      <SelectItem key="both">上下行相加</SelectItem>
+                      <SelectItem key="out">只算上行</SelectItem>
+                      <SelectItem key="max">取较大的一边</SelectItem>
+                    </Select>
+                  </div>
+
+                  <p className="text-xs text-default-500 leading-relaxed">
+                    流量从面板升级后开始记,跟商家后台的数字会有出入,当个参考。不同商家算法不同,按你的商家选「怎么算」。
+                  </p>
+
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-sm">在公开状态页显示</span>
+                    <Switch
+                      size="sm"
+                      isSelected={!!form.publicShow}
+                      onValueChange={(v) => setForm(prev => ({ ...prev, publicShow: v }))}
+                    />
+                  </div>
+
+                  <Input
+                    label="状态页上的名字"
+                    description="留空用转发机名。不想让人看出机房,可以改个名"
+                    value={form.publicName}
+                    onValueChange={(v) => setForm(prev => ({ ...prev, publicName: v }))}
+                    variant="bordered"
+                  />
+                </div>
+              )}
             </ModalBody>
             <ModalFooter>
               <Button

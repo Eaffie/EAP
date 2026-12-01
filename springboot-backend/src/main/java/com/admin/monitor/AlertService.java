@@ -122,8 +122,8 @@ public class AlertService {
         }
         try {
             List<Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT n.name, m.expire_date FROM monitor_node_meta m JOIN node n ON n.id = m.node_id " +
-                            "WHERE m.expire_date IS NOT NULL");
+                    // 到期日已经从 monitor_node_meta 搬进 node 表(NodeMetaSchema),这里跟着改
+                    "SELECT name, expire_date FROM node WHERE expire_date IS NOT NULL");
             LocalDate today = LocalDate.now();
             for (Map<String, Object> r : rows) {
                 LocalDate exp = ((java.sql.Date) r.get("expire_date")).toLocalDate();
@@ -148,8 +148,8 @@ public class AlertService {
         }
         try {
             List<Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT m.node_id, n.name, m.quota_gb, m.reset_day, m.traffic_mode FROM monitor_node_meta m " +
-                            "JOIN node n ON n.id = m.node_id WHERE m.quota_gb IS NOT NULL AND m.quota_gb > 0");
+                    "SELECT id node_id, name, quota_gb, reset_day, traffic_mode FROM node " +
+                            "WHERE quota_gb IS NOT NULL AND quota_gb > 0");
             Map<Long, Long> since = new HashMap<>();
             for (Map<String, Object> r : rows) {
                 since.put(((Number) r.get("node_id")).longValue(), NodeUsage.cycleStart(((Number) r.get("reset_day")).intValue()));

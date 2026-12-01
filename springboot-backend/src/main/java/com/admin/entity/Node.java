@@ -95,4 +95,34 @@ public class Node extends BaseEntity {
 
     private Integer socks;
 
+    /**
+     * 地区(手填):hk / jp / sg / us / eu。空 = 其他档。
+     * 只用来给监控卡片的延迟上色(各地机房到国内三网的正常延迟差一倍以上,
+     * 用一套绝对阈值会把美国机器全标红);不参与线路、订阅、转发任何逻辑。
+     * 不做 IP 自动识别:机房注册地常和真实位置不符,用户明确要求手填。
+     */
+    private String region;
+
+    /**
+     * VPS 到期日 / 月流量额度 / 每月几号重置 / 额度怎么算 / 状态页显示。
+     * 原先放在 monitor_node_meta 表,现在跟着转发机走,在「编辑转发机」里填;
+     * 启动时由 NodeMetaSchema 从老表自动搬过来(幂等,老数据不丢)。
+     */
+    private java.time.LocalDate expireDate;
+
+    /** 月流量额度(GB),null = 不限 */
+    private Integer quotaGb;
+
+    /** 每月几号重置流量(1-31) */
+    private Integer resetDay;
+
+    /** 额度怎么算:both 上下行相加 / out 只算上行 / max 取大的 */
+    private String trafficMode;
+
+    /** 是否在公开状态页显示(1/0) */
+    private Integer publicShow;
+
+    /** 状态页上显示的名字,空 = 用转发机名 */
+    private String publicName;
+
 }

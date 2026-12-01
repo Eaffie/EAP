@@ -23,12 +23,42 @@ public class MonitorSettings {
     public static final String STATUS_ENABLED = "status_enabled";
     public static final String STATUS_TITLE = "status_title";
 
-    private static final Map<String, String> DEFAULTS = Map.of(
-            OFFLINE_MIN, "3",
-            EXPIRE_DAYS, "3",
-            TRAFFIC_ALERT, "1",
-            STATUS_ENABLED, "0",
-            STATUS_TITLE, "节点状态");
+    /**
+     * 卡片上显示哪些模块(监控页「显示」tab 勾选,默认全开)。
+     * 关掉哪一项,转发机卡片和监控页总览卡片都不渲染对应的块(不留空白)。
+     */
+    public static final String SHOW_CPU = "show_cpu";
+    public static final String SHOW_MEM = "show_mem";
+    public static final String SHOW_DISK = "show_disk";
+    public static final String SHOW_TRAFFIC = "show_traffic";
+    public static final String SHOW_SPEED = "show_speed";
+    public static final String SHOW_TOTAL = "show_total";
+    public static final String SHOW_PROBE_DELAY = "show_probe_delay";
+    public static final String SHOW_PROBE_LOSS = "show_probe_loss";
+    public static final String SHOW_UPTIME = "show_uptime";
+    public static final String SHOW_LOAD = "show_load";
+
+    /** 这 10 个都是布尔开关,存的是 "1"/"0";前端「显示」tab 与 settings/save 白名单共用 */
+    public static final String[] SHOW_KEYS = {
+            SHOW_CPU, SHOW_MEM, SHOW_DISK, SHOW_TRAFFIC, SHOW_SPEED,
+            SHOW_TOTAL, SHOW_PROBE_DELAY, SHOW_PROBE_LOSS, SHOW_UPTIME, SHOW_LOAD,
+    };
+
+    private static final Map<String, String> DEFAULTS;
+
+    static {
+        Map<String, String> m = new HashMap<>();
+        m.put(OFFLINE_MIN, "3");
+        m.put(EXPIRE_DAYS, "3");
+        m.put(TRAFFIC_ALERT, "1");
+        m.put(STATUS_ENABLED, "0");
+        m.put(STATUS_TITLE, "节点状态");
+        // 显示开关默认全开:升级上来的老用户看到的还是原来的卡片,不会被突然藏掉模块
+        for (String k : SHOW_KEYS) {
+            m.put(k, "1");
+        }
+        DEFAULTS = java.util.Collections.unmodifiableMap(m);
+    }
 
     @Resource
     private JdbcTemplate jdbc;

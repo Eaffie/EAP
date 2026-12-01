@@ -28,10 +28,13 @@ public class OverviewService {
     public List<Map<String, Object>> build(boolean publicOnly) {
         long now = System.currentTimeMillis();
         List<Map<String, Object>> nodes = jdbc.queryForList(
-                "SELECT n.id, n.name, n.server_ip serverIp, n.status, n.version, m.expire_date expireDate, m.quota_gb quotaGb, " +
-                        "COALESCE(m.reset_day,1) resetDay, COALESCE(m.traffic_mode,'both') trafficMode, " +
-                        "COALESCE(m.public_show,1) publicShow, m.public_name publicName " +
-                        "FROM node n LEFT JOIN monitor_node_meta m ON m.node_id = n.id ORDER BY n.id");
+                // 到期 / 额度 / 状态页显示已经从 monitor_node_meta 搬进 node 表(见 NodeMetaSchema),
+                // 这里直接读 node,不再 JOIN 老表:编辑转发机保存后总览立刻就是新值
+                "SELECT n.id, n.name, n.server_ip serverIp, n.server_ipv6 serverIpv6, n.status, n.version, n.region, " +
+                        "n.expire_date expireDate, n.quota_gb quotaGb, " +
+                        "COALESCE(n.reset_day,1) resetDay, COALESCE(n.traffic_mode,'both') trafficMode, " +
+                        "COALESCE(n.public_show,1) publicShow, n.public_name publicName " +
+                        "FROM node n ORDER BY n.id");
         Map<Long, Map<String, Object>> latest = new java.util.HashMap<>();
         for (Map<String, Object> r : jdbc.queryForList(
                 "SELECT x.node_id, x.cpu_avg cpu, x.mem_avg mem, x.rx DIV 60 rxRate, x.tx DIV 60 txRate, " +
@@ -78,6 +81,8 @@ public class OverviewService {
             o.put("rxRate", l == null ? null : l.get("rxRate"));
             o.put("txRate", l == null ? null : l.get("txRate"));
             o.put("probes", probes.getOrDefault(id, List.of()));
+            // 地区:只用来给延迟上色(前端按地区分档),公开状态页也带 —— 不是敏感信息
+            o.put("region", n.get("region"));
             if (!publicOnly) {
                 // 1.4.0 的机器画像。
                 // 【「有没有报」看 cores,不看值本身】负载 0.00、TCP 0 都是合法数据(机器真的闲着),
@@ -99,6 +104,8 @@ public class OverviewService {
                 o.put("uptime", l == null ? null : zeroToNull(l.get("uptime")));
                 o.put("probeHistory", probeHistory.getOrDefault(id, Map.of()));
                 o.put("serverIp", n.get("serverIp"));
+                // 公网 IPv6:和 IPv4 同一行显示(只有管理员看得到,状态页不给)
+                o.put("serverIpv6", blankToNull(n.get("serverIpv6")));
                 o.put("version", n.get("version"));
                 o.put("probeSupported", ProbeService.supports(n.get("version") == null ? null : n.get("version").toString()));
                 o.put("expireDate", n.get("expireDate") == null ? null : n.get("expireDate").toString());

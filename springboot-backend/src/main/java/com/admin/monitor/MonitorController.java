@@ -133,6 +133,14 @@ public class MonitorController {
                 settings.set(k, v);
             }
         }
+        // 卡片「显示哪些模块」:10 个布尔开关,统一存 "1"/"0"
+        for (String k : MonitorSettings.SHOW_KEYS) {
+            if (p.containsKey(k)) {
+                Object v = p.get(k);
+                String s = v == null ? "" : v.toString().trim();
+                settings.set(k, ("0".equals(s) || "false".equalsIgnoreCase(s)) ? "0" : "1");
+            }
+        }
         // Token 留空 = 不改;要清掉得明确传 clear_tg_token
         Object token = p.get(MonitorSettings.TG_TOKEN);
         if (token != null && !token.toString().isBlank()) {
@@ -193,6 +201,11 @@ public class MonitorController {
         if (publicName != null && (publicName.isEmpty() || publicName.length() > 64)) {
             publicName = publicName.isEmpty() ? null : publicName.substring(0, 64);
         }
+        // 主存已经搬到 node 表(编辑转发机里填);这个老接口保留给旧页面/书签用,写同一份数据
+        jdbc.update("UPDATE node SET expire_date=?, quota_gb=?, reset_day=?, traffic_mode=?, " +
+                        "public_show=?, public_name=? WHERE id=?",
+                expDate, quota, resetDay, mode, show, publicName, nodeId);
+        // monitor_node_meta 同步写一份:老表不删,回滚到上一版镜像时数据还在
         jdbc.update("INSERT INTO monitor_node_meta (node_id, expire_date, quota_gb, reset_day, traffic_mode, public_show, public_name) " +
                         "VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE expire_date=VALUES(expire_date), quota_gb=VALUES(quota_gb), " +
                         "reset_day=VALUES(reset_day), traffic_mode=VALUES(traffic_mode), public_show=VALUES(public_show), public_name=VALUES(public_name)",

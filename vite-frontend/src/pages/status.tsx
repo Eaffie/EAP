@@ -4,7 +4,7 @@ import { Chip } from "@heroui/chip";
 import { Progress } from "@heroui/progress";
 import { Spinner } from "@heroui/spinner";
 import Network from "@/api/network";
-import { fmtBytes, latencyColor } from "@/pages/monitor";
+import { fmtBytes, latencyColor } from "@/components/node-metrics";
 
 // 公开状态页:不用登录。面板里没打开时只显示一句「未开启」,不泄露任何东西
 export default function StatusPage() {
@@ -68,7 +68,7 @@ export default function StatusPage() {
                   {(n.probes || []).length > 0 && (
                     <div className="flex flex-wrap gap-1">
                       {n.probes.map((p: any) => (
-                        <Chip key={p.targetId} size="sm" variant="flat" color={latencyColor(p.avg, p.loss)}>
+                        <Chip key={p.targetId} size="sm" variant="flat" color={latencyColor(p.avg, p.loss, n.region)}>
                           {p.name} {p.avg == null ? "不通" : `${Math.round(p.avg)}ms`}
                         </Chip>
                       ))}

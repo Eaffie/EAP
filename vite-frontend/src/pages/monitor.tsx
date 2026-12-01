@@ -4,37 +4,29 @@ import { Button } from "@heroui/button";
 import { Input } from "@heroui/input";
 import { Switch } from "@heroui/switch";
 import { Spinner } from "@heroui/spinner";
-import { Select, SelectItem } from "@heroui/select";
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from "@heroui/modal";
+import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import NodeMonitorModal from "@/components/node-monitor";
+import { NodeStats, NodeTitle, NodeSubLine, fmtBytes, latencyColor } from "@/components/node-metrics";
 import { copyTextToClipboard } from "@/utils/clipboard";
 import {
   getMonitorOverview, getMonitorSettings, saveMonitorSettings, testMonitorTelegram,
-  saveNodeMeta, getProbeTargets, saveProbeTarget, deleteProbeTarget,
+  getProbeTargets, saveProbeTarget, deleteProbeTarget,
 } from "@/api";
 
-// 监控:总览 / 告警 / 延迟目标 / 公开状态页
-type Tab = "overview" | "alert" | "targets" | "status";
+// 曲线弹窗和状态页还在用这两个格式化/配色,保持导出
+export { fmtBytes, latencyColor };
+
+// 监控:总览 / 告警 / 延迟目标 / 状态页 / 显示
+type Tab = "overview" | "alert" | "targets" | "status" | "display";
 const TABS: { key: Tab; label: string }[] = [
   { key: "overview", label: "总览" },
   { key: "alert", label: "告警" },
   { key: "targets", label: "延迟目标" },
   { key: "status", label: "状态页" },
+  { key: "display", label: "显示" },
 ];
-
-export const fmtBytes = (v?: number | null) => {
-  if (v == null) return "-";
-  if (!v) return "0 B";
-  const u = ["B", "KB", "MB", "GB", "TB"];
-  let i = 0;
-  let n = v;
-  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-  return `${n.toFixed(n < 10 && i > 0 ? 2 : n < 100 && i > 0 ? 1 : 0)} ${u[i]}`;
-};
-
-export const latencyColor = (avg: number | null, loss: number) =>
-  avg == null || loss >= 50 ? "danger" : loss > 0 || avg > 200 ? "warning" : "success";
 
 /** 到期还剩多少天;没填到期日返回 null */
 const daysLeft = (date?: string | null) => {
@@ -44,93 +36,12 @@ const daysLeft = (date?: string | null) => {
   return Math.round((d.getTime() - t.getTime()) / 86400000);
 };
 
-// ==================== 总览卡片的几个小工具(1.4.0) ====================
-
-/** 只有数字才算「有数据」;null / undefined / NaN 一律当作「这台机器没报」 */
-const num = (v: any): number | null => (typeof v === "number" && isFinite(v) ? v : null);
-
-/** 进度条颜色:<60% 绿 / 60-85% 黄 / >85% 红。用 div 自己画,不引图表库 */
-const barColor = (pct: number) =>
-  pct >= 85 ? "#ef4444" : pct >= 60 ? "#f59e0b" : "#22c55e";
-
-/** 延迟色块:<150 绿 / 150-300 黄 / >300 红;不通(avg 为 null)按红 */
-const latBlock = (avg: number | null) =>
-  avg == null ? "#ef4444" : avg < 150 ? "#22c55e" : avg <= 300 ? "#f59e0b" : "#ef4444";
-
-/** 丢包色块:0-1% 绿 / 1-5% 黄 / >5% 红 */
-const lossBlock = (loss: number) =>
-  loss <= 1 ? "#22c55e" : loss <= 5 ? "#f59e0b" : "#ef4444";
-
-/** 字节 → GB,卡片上「5.5 / 48.3 GB」那种一位小数 */
-const fmtGb = (bytes: number) => {
-  const gb = bytes / 1024 ** 3;
-  if (gb >= 0.1) return `${gb.toFixed(1)} GB`;
-  if (gb >= 0.01) return `${gb.toFixed(2)} GB`;
-  return "0 GB";
-};
-
-/** 开机时长(秒)→「18 天」/「7 小时」 */
-const fmtUptime = (sec: number) => {
-  const d = Math.floor(sec / 86400);
-  if (d >= 1) return `${d} 天`;
-  const h = Math.floor(sec / 3600);
-  return h >= 1 ? `${h} 小时` : "不足 1 小时";
-};
-
-/** 一条指标:左标签 + 右百分比 + 进度条 + 一行小字说明;没数据就整行一个「—」,不留空条 */
-function MetricRow({ label, pct, detail }: { label: string; pct: number | null; detail?: string | null }) {
-  if (pct == null) {
-    return (
-      <div>
-        <div className="flex items-baseline justify-between">
-          <span className="text-[11px] text-default-500">{label}</span>
-          <span className="text-[11px] text-default-400">—</span>
-        </div>
-        {detail ? (
-          <div className="mt-0.5 truncate text-[10px] text-default-400" title={detail}>{detail}</div>
-        ) : null}
-      </div>
-    );
-  }
-  const v = Math.max(0, Math.min(100, pct));
-  return (
-    <div>
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[11px] text-default-500">{label}</span>
-        <span className="text-[11px] font-mono tabular-nums">{v.toFixed(1)}%</span>
-      </div>
-      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-default-200">
-        <div className="h-full rounded-full" style={{ width: `${v}%`, backgroundColor: barColor(v) }} />
-      </div>
-      <div className="mt-0.5 truncate text-[10px] text-default-400" title={detail || undefined}>{detail || "—"}</div>
-    </div>
-  );
-}
-
-type ProbePoint = { avg: number | null; loss: number };
-
-/** 一排分段色块:最近 N 个采样点,一个点一个块 */
-function ProbeBlocks({ points }: { points: ProbePoint[] }) {
-  return (
-    <div className="mt-0.5 flex h-1.5 gap-[2px]">
-      {points.map((p, i) => (
-        <div key={i} className="flex-1 rounded-[1px]" style={{ backgroundColor: latBlock(p.avg) }} />
-      ))}
-    </div>
-  );
-}
-
-function LossBlocks({ points }: { points: ProbePoint[] }) {
-  return (
-    <div className="mt-0.5 flex h-1.5 gap-[2px]">
-      {points.map((p, i) => (
-        <div key={i} className="flex-1 rounded-[1px]" style={{ backgroundColor: lossBlock(p.loss) }} />
-      ))}
-    </div>
-  );
-}
-
-function Overview({ ver, onChart, onMeta }: { ver: number; onChart: (n: any) => void; onMeta: (n: any) => void }) {
+function Overview({ ver, settings, onChart }: {
+  ver: number;
+  settings: Record<string, string> | null;
+  onChart: (n: any) => void;
+}) {
+  const navigate = useNavigate();
   const [nodes, setNodes] = useState<any[] | null>(null);
   const [failed, setFailed] = useState(false);
   const load = useCallback(() => {
@@ -150,212 +61,56 @@ function Overview({ ver, onChart, onMeta }: { ver: number; onChart: (n: any) => 
   if (nodes.length === 0) return <div className="text-center text-default-500 py-16 text-sm">还没有转发机</div>;
 
   return (
-    // 宽度跟着内容走,和「中转机」页一个口径:卡不拉满网格,右边不留空一片
-    <div className="flex flex-wrap items-start gap-3">
+    // 卡片宽度固定(不再 w-fit):一排几张都一样宽、同一行一样高,数字不会被挤断
+    <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, 22rem)" }}>
       {nodes.map((n) => {
         const left = daysLeft(n.expireDate);
-        const quota = n.quotaGb ? n.quotaGb * 1024 ** 3 : 0;
-        const cpu = num(n.cpu);
-        const mem = num(n.mem);
-        const cores = num(n.cores);
-        const l1 = num(n.load1), l5 = num(n.load5), l15 = num(n.load15);
-        const memUsed = num(n.memUsed), memTotal = num(n.memTotal);
-        const diskUsed = num(n.diskUsed), diskTotal = num(n.diskTotal);
-        const uptime = num(n.uptime);
-        const tcp = num(n.tcpCount), udp = num(n.udpCount);
-        const cycleUsed = num(n.cycleUsed) ?? 0;
-        const trafficPct = quota ? Math.min(100, (cycleUsed / quota) * 100) : null;
-        const diskPct = diskUsed != null && diskTotal ? Math.min(100, (diskUsed / diskTotal) * 100) : null;
-        const hist: Record<string, ProbePoint[]> = n.probeHistory || {};
-        const reset = `${String(new Date().getMonth() + 1).padStart(2, "0")}/${String(n.resetDay || 1).padStart(2, "0")} 重置`;
-        const probes: any[] = n.probes || [];
-        const sub = [n.serverIp || "IP 未知", n.os, uptime != null ? `已运行 ${fmtUptime(uptime)}` : null]
-          .filter(Boolean).join(" · ");
-
         return (
-          <Card key={n.id} className="w-fit max-w-[22rem] border border-divider">
-            <CardBody className="w-[19rem] max-w-full space-y-2.5 px-3 py-3 text-xs">
-              {/* ① 标题:在线圆点 + 机器名 / 下一行 IP·系统·开机时长;右上角版本号 */}
+          <Card key={n.id} className="h-full w-[22rem] border border-divider">
+            <CardBody className="flex h-full flex-col gap-2.5 px-3 py-3 text-xs">
+              {/* ① 国旗 + 机器名 + 在线;右上角版本号 */}
               <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={`h-2 w-2 shrink-0 rounded-full ${n.online ? "bg-success" : "bg-default-300"}`}
-                      title={n.online ? "在线" : "离线"}
-                    />
-                    <span className="truncate text-sm font-semibold" title={n.name}>{n.name}</span>
-                  </div>
-                  <div className="mt-0.5 truncate pl-3.5 text-[10px] text-default-500" title={sub}>{sub}</div>
-                </div>
-                <span className="mt-0.5 shrink-0 text-[10px] text-default-400">{n.version ? `v${n.version}` : ""}</span>
+                <NodeTitle name={n.name} region={n.region} online={n.online} />
+                <span className="mt-0.5 shrink-0 whitespace-nowrap text-[10px] text-default-400">
+                  {n.version ? `v${n.version}` : ""}
+                </span>
               </div>
 
-              {/* ③ 指标条 */}
-              <div className="space-y-2">
-                <MetricRow
-                  label="CPU"
-                  pct={cpu}
-                  detail={cores != null
-                    ? `${cores} 核 · 负载 ${(l1 ?? 0).toFixed(2)}, ${(l5 ?? 0).toFixed(2)}, ${(l15 ?? 0).toFixed(2)}`
-                    : null}
-                />
-                <MetricRow
-                  label="内存"
-                  pct={mem}
-                  detail={memUsed != null && memTotal ? `${fmtGb(memUsed)} / ${fmtGb(memTotal)}` : null}
-                />
-                <MetricRow
-                  label="硬盘"
-                  pct={diskPct}
-                  detail={diskUsed != null && diskTotal ? `${fmtGb(diskUsed)} / ${fmtGb(diskTotal)}` : null}
-                />
-                <MetricRow
-                  label="流量"
-                  pct={trafficPct}
-                  detail={quota ? `${fmtGb(cycleUsed)} / ${n.quotaGb} GB · ${reset}` : `${fmtGb(cycleUsed)} / 不限额度 · ${reset}`}
-                />
-              </div>
+              {/* ② 副行:IPv4 · IPv6 · 系统图标 · 运行时长(同一行,不换行) */}
+              <NodeSubLine
+                ip={n.serverIp || "IP 未知"}
+                ipv6={n.serverIpv6}
+                os={n.os}
+                uptime={n.uptime}
+                settings={settings}
+              />
 
-              {/* ④ 三格:网速 / 累计 / 连接 */}
-              <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-lg bg-default-100 py-1">
-                  <div className="text-[10px] text-default-500">网速</div>
-                  <div className="font-mono text-[11px] tabular-nums">↓ {fmtBytes(n.rxRate)}/s</div>
-                  <div className="font-mono text-[11px] tabular-nums">↑ {fmtBytes(n.txRate)}/s</div>
-                </div>
-                <div className="rounded-lg bg-default-100 py-1">
-                  <div className="text-[10px] text-default-500">累计</div>
-                  <div className="font-mono text-[11px] tabular-nums">↑ {fmtBytes(n.cycleTx)}</div>
-                  <div className="font-mono text-[11px] tabular-nums">↓ {fmtBytes(n.cycleRx)}</div>
-                </div>
-                <div className="rounded-lg bg-default-100 py-1">
-                  <div className="text-[10px] text-default-500">连接</div>
-                  <div className="font-mono text-[11px] tabular-nums">TCP {tcp ?? "—"}</div>
-                  <div className="font-mono text-[11px] tabular-nums">UDP {udp ?? "—"}</div>
-                </div>
-              </div>
+              {/* ③④⑤ 指标条 / 网速累计 / 三网 —— 和转发机页同一个组件;这里多一串历史小圆点 */}
+              <NodeStats m={n} settings={settings} mode="monitor" />
 
-              {/* ⑤ 三网:左延迟 右丢包,每个目标一行数值 + 一排历史色块 */}
-              {!n.online ? (
-                <div className="text-[10px] text-default-400">离线中,延迟暂停监测</div>
-              ) : !n.probeSupported ? (
-                <div className="text-[10px] text-default-400">延迟监测:节点需升级到 1.2.5+</div>
-              ) : probes.length === 0 ? (
-                <div className="text-[10px] text-default-400">延迟:等待数据</div>
-              ) : (
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <div className="mb-1 text-[10px] text-default-500">延迟</div>
-                    {probes.map((p: any) => {
-                      // 历史不够(刚上线的机器)就至少拿最新的一个点画一个块
-                      const pts: ProbePoint[] = (hist[String(p.targetId)] || []).length > 0
-                        ? hist[String(p.targetId)]
-                        : [{ avg: p.avg, loss: p.loss }];
-                      return (
-                        <div key={p.targetId} className="mb-1">
-                          <div className="flex items-baseline justify-between gap-1">
-                            <span className="truncate text-[10px] text-default-500">{p.name}</span>
-                            <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: latBlock(p.avg) }}>
-                              {p.avg == null ? "不通" : `${Math.round(p.avg)}ms`}
-                            </span>
-                          </div>
-                          <ProbeBlocks points={pts} />
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <div>
-                    <div className="mb-1 text-[10px] text-default-500">丢包</div>
-                    {probes.map((p: any) => {
-                      const pts: ProbePoint[] = (hist[String(p.targetId)] || []).length > 0
-                        ? hist[String(p.targetId)]
-                        : [{ avg: p.avg, loss: p.loss }];
-                      return (
-                        <div key={p.targetId} className="mb-1">
-                          <div className="flex items-baseline justify-between gap-1">
-                            <span className="truncate text-[10px] text-default-500">{p.name}</span>
-                            <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: lossBlock(p.loss || 0) }}>
-                              {`${Math.round(p.loss || 0)}%`}
-                            </span>
-                          </div>
-                          <LossBlocks points={pts} />
-                        </div>
-                      );
-                    })}
-                  </div>
+              {/* ⑥ 底部:曲线入口 + 到期/额度只读展示(编辑入口已搬到转发机页) */}
+              <div className="mt-auto flex flex-col gap-1 pt-0.5">
+                <div className="truncate whitespace-nowrap text-[10px] text-default-400" title="到期 / 额度在「转发机」页的「编辑」里改">
+                  {left != null
+                    ? `到期 ${left < 0 ? "已过期" : `${left} 天`}`
+                    : "到期未填"}
+                  {" · "}
+                  {n.quotaGb ? `额度 ${n.quotaGb} GB · ${String(n.resetDay || 1)} 号重置` : "不限额度"}
                 </div>
-              )}
-
-              {/* ⑥ 底部两个按钮,行为不变 */}
-              <div className="flex gap-1.5 pt-0.5">
-                <Button size="sm" variant="flat" color="primary" className="flex-1" onPress={() => onChart(n)}>查看曲线</Button>
-                <Button size="sm" variant="flat" className="flex-1" onPress={() => onMeta(n)}>
-                  到期 / 额度{left != null ? `(${left < 0 ? "已过期" : `${left} 天`})` : ""}
-                </Button>
+                <div className="flex gap-1.5">
+                  <Button size="sm" variant="flat" color="default" className="min-h-7 h-7 flex-1 px-2 text-xs whitespace-nowrap" onPress={() => onChart(n)}>
+                    查看曲线
+                  </Button>
+                  <Button size="sm" variant="flat" color="default" className="min-h-7 h-7 flex-1 px-2 text-xs whitespace-nowrap" onPress={() => navigate("/node")}>
+                    去转发机页改
+                  </Button>
+                </div>
               </div>
             </CardBody>
           </Card>
         );
       })}
     </div>
-  );
-}
-
-function MetaModal({ node, onClose, onSaved }: { node: any | null; onClose: () => void; onSaved: () => void }) {
-  const [f, setF] = useState<any>({});
-  const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    if (node) setF({
-      expireDate: node.expireDate || "",
-      quotaGb: node.quotaGb ?? "",
-      resetDay: String(node.resetDay || 1),
-      trafficMode: node.trafficMode || "both",
-      publicShow: node.publicShow !== false,
-      publicName: node.publicName || "",
-    });
-  }, [node]);
-  const save = async () => {
-    setSaving(true);
-    try {
-      const r: any = await saveNodeMeta({ nodeId: node.id, ...f });
-      if (r.code === 0) { toast.success("已保存"); onSaved(); onClose(); } else toast.error(r.msg || "保存失败");
-    } finally { setSaving(false); }
-  };
-  return (
-    <Modal isOpen={!!node} onClose={onClose} placement="center">
-      <ModalContent>
-        <ModalHeader>{node?.name} · 到期 / 额度</ModalHeader>
-        <ModalBody className="space-y-1">
-          <Input type="date" label="VPS 到期日" description="填了才会提醒;留空 = 不提醒" value={f.expireDate || ""}
-            onValueChange={(v) => setF({ ...f, expireDate: v })} />
-          <Input type="number" label="月流量额度(GB)" description="留空 = 不限,不提醒" value={String(f.quotaGb ?? "")}
-            onValueChange={(v) => setF({ ...f, quotaGb: v })} />
-          <div className="grid grid-cols-2 gap-2">
-            <Input type="number" label="每月几号重置" value={f.resetDay || "1"} min={1} max={31}
-              onValueChange={(v) => setF({ ...f, resetDay: v })} />
-            <Select label="怎么算" selectedKeys={[f.trafficMode || "both"]}
-              onSelectionChange={(k) => setF({ ...f, trafficMode: Array.from(k)[0] || "both" })}>
-              <SelectItem key="both">上下行相加</SelectItem>
-              <SelectItem key="out">只算上行</SelectItem>
-              <SelectItem key="max">取较大的一边</SelectItem>
-            </Select>
-          </div>
-          <p className="text-xs text-default-500 leading-relaxed">
-            流量从面板升级后开始记,跟商家后台的数字会有出入,当个参考。不同商家算法不同,按你的商家选「怎么算」。
-          </p>
-          <div className="flex items-center justify-between pt-2">
-            <span className="text-sm">在公开状态页显示</span>
-            <Switch size="sm" isSelected={!!f.publicShow} onValueChange={(v) => setF({ ...f, publicShow: v })} />
-          </div>
-          <Input label="状态页上的名字" description="留空用转发机名。不想让人看出机房,可以改个名" value={f.publicName || ""}
-            onValueChange={(v) => setF({ ...f, publicName: v })} />
-        </ModalBody>
-        <ModalFooter>
-          <Button variant="light" onPress={onClose}>取消</Button>
-          <Button color="primary" isLoading={saving} onPress={save}>保存</Button>
-        </ModalFooter>
-      </ModalContent>
-    </Modal>
   );
 }
 
@@ -411,7 +166,7 @@ function AlertSettings() {
           </div>
           <Switch size="sm" isSelected={s.alert_traffic === "1"} onValueChange={(v) => setS({ ...s, alert_traffic: v ? "1" : "0" })} />
         </div>
-        <p className="text-xs text-default-500">到期日和流量额度在「总览」每台转发机的「到期 / 额度」里填。</p>
+        <p className="text-xs text-default-500">到期日和流量额度在「转发机」页每台机器的「编辑 → 监控与额度」里填。</p>
         <div className="flex gap-2 pt-1">
           <Button color="primary" isLoading={saving} onPress={save}>保存</Button>
           <Button variant="flat" isLoading={testing} isDisabled={!ready} onPress={test}>发一条测试</Button>
@@ -421,6 +176,86 @@ function AlertSettings() {
               if (r.code === 0) { toast.success("已清除,告警关闭"); load(); }
             }}>清除 Token</Button>
           )}
+        </div>
+      </CardBody>
+    </Card>
+  );
+}
+
+// 显示哪些模块:一行一个开关,保存后转发机卡片和本页总览立刻按它渲染
+const SHOW_ITEMS: { key: string; label: string; hint: string }[] = [
+  { key: "show_cpu", label: "CPU", hint: "CPU 百分比进度条 + 核数/负载那行小字" },
+  { key: "show_mem", label: "内存", hint: "内存占用条 + 已用 / 总量" },
+  { key: "show_disk", label: "硬盘", hint: "根分区占用条 + 已用 / 总量" },
+  { key: "show_traffic", label: "流量(额度条)", hint: "本周期已用 / 额度 + 重置日" },
+  { key: "show_speed", label: "网速", hint: "↓ / ↑ 实时速度那一格" },
+  { key: "show_total", label: "累计", hint: "本周期 ↑ / ↓ 累计流量那一格" },
+  { key: "show_probe_delay", label: "三网延迟", hint: "上海电信 / 北京联通 / 广东移动 的延迟数值和 16 段色块" },
+  { key: "show_probe_loss", label: "三网丢包", hint: "每个目标的丢包百分比" },
+  { key: "show_uptime", label: "运行时长", hint: "卡片副行的「运行 X 天」" },
+  { key: "show_load", label: "系统负载", hint: "CPU 行小字里的 1 / 5 / 15 分钟负载(关掉只留「N 核」)" },
+];
+
+function DisplaySettings({ settings, onReload }: {
+  settings: Record<string, string> | null;
+  onReload: () => void;
+}) {
+  const [f, setF] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (!settings) return;
+    const next: Record<string, string> = {};
+    for (const it of SHOW_ITEMS) next[it.key] = settings[it.key] === "0" ? "0" : "1";
+    setF(next);
+  }, [settings]);
+  if (!settings) return <div className="flex justify-center py-16"><Spinner /></div>;
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const r: any = await saveMonitorSettings({ ...f });
+      if (r.code === 0) {
+        toast.success("已保存:转发机页刷新一次(或重新进页面)就按新开关显示");
+        onReload();
+      } else {
+        toast.error(r.msg || "保存失败");
+      }
+    } finally { setSaving(false); }
+  };
+  const allOn = SHOW_ITEMS.every((it) => f[it.key] !== "0");
+
+  return (
+    <Card className="max-w-2xl border border-divider">
+      <CardBody className="space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <div className="text-sm">卡片上显示哪些模块</div>
+            <div className="text-xs text-default-500">
+              关掉的模块在转发机卡片和本页「总览」里都不渲染(不留空白)。1.3.0 的机器没有的数据显示「—」。
+            </div>
+          </div>
+          <Button size="sm" variant="flat" onPress={() => setF(Object.fromEntries(SHOW_ITEMS.map((it) => [it.key, "1"])))}>
+            {allOn ? "全开" : "全部打开"}
+          </Button>
+        </div>
+        <div className="divide-y divide-default-100 rounded-xl border border-default-200">
+          {SHOW_ITEMS.map((it) => (
+            <div key={it.key} className="flex items-center justify-between gap-3 px-3 py-2">
+              <div className="min-w-0">
+                <div className="text-sm">{it.label}</div>
+                <div className="truncate text-[11px] text-default-500">{it.hint}</div>
+              </div>
+              <Switch
+                size="sm"
+                isSelected={f[it.key] !== "0"}
+                onValueChange={(v) => setF((prev) => ({ ...prev, [it.key]: v ? "1" : "0" }))}
+              />
+            </div>
+          ))}
+        </div>
+        <div className="flex items-center gap-2">
+          <Button color="primary" isLoading={saving} onPress={save}>保存</Button>
+          <span className="text-xs text-default-500">保存后本页总览立刻生效;转发机页要刷新一次。</span>
         </div>
       </CardBody>
     </Card>
@@ -507,7 +342,7 @@ function StatusSettings() {
           <Button size="sm" variant="flat" onPress={() => copyTextToClipboard(url).then((ok) => ok ? toast.success("已复制") : toast.error("复制失败,手动选中复制"))}>复制</Button>
           <Button size="sm" variant="flat" onPress={() => window.open(url, "_blank")}>打开</Button>
         </div>
-        <p className="text-xs text-default-500">哪些转发机显示、显示什么名字,在「总览」每台的「到期 / 额度」里设。</p>
+        <p className="text-xs text-default-500">哪些转发机显示、显示什么名字,在「转发机」页每台机器的「编辑 → 监控与额度」里设。</p>
       </CardBody>
     </Card>
   );
@@ -516,8 +351,16 @@ function StatusSettings() {
 export default function MonitorPage() {
   const [tab, setTab] = useState<Tab>("overview");
   const [chartNode, setChartNode] = useState<any | null>(null);
-  const [metaNode, setMetaNode] = useState<any | null>(null);
   const [ver, setVer] = useState(0);
+  const [settings, setSettings] = useState<Record<string, string> | null>(null);
+
+  const loadSettings = useCallback(() => {
+    getMonitorSettings()
+      .then((r: any) => { if (r.code === 0) setSettings(r.data || null); })
+      .catch(() => {});
+  }, []);
+  useEffect(() => { loadSettings(); }, [loadSettings]);
+
   return (
     <div className="px-3 lg:px-6 py-6 space-y-4">
       <div className="flex gap-1 flex-wrap">
@@ -526,12 +369,17 @@ export default function MonitorPage() {
             color={tab === t.key ? "primary" : "default"} onPress={() => setTab(t.key)}>{t.label}</Button>
         ))}
       </div>
-      {tab === "overview" && <Overview ver={ver} onChart={setChartNode} onMeta={setMetaNode} />}
+      {tab === "overview" && <Overview ver={ver} settings={settings} onChart={setChartNode} />}
       {tab === "alert" && <AlertSettings />}
       {tab === "targets" && <Targets />}
       {tab === "status" && <StatusSettings />}
+      {tab === "display" && (
+        <DisplaySettings
+          settings={settings}
+          onReload={() => { loadSettings(); setVer((v) => v + 1); }}
+        />
+      )}
       <NodeMonitorModal node={chartNode} onClose={() => setChartNode(null)} />
-      <MetaModal node={metaNode} onClose={() => setMetaNode(null)} onSaved={() => setVer((v) => v + 1)} />
     </div>
   );
 }

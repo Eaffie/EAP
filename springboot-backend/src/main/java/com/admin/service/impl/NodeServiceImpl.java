@@ -170,6 +170,57 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
             return R.err("ipv6_sub 只能是 0、1 或 2");
         }
 
+        // 1.05 地区 / 到期 / 额度:先在内存里校验完,校验不过什么都不动。
+        //       null = 前端没传(不改),空串 = 清空(额度空串 = 不限)。
+        boolean regionGiven = nodeUpdateDto.getRegion() != null;
+        String region = regionGiven ? nodeUpdateDto.getRegion().trim().toLowerCase() : null;
+        if (regionGiven && !region.isEmpty()
+                && !java.util.Set.of("hk", "jp", "sg", "us", "eu").contains(region)) {
+            return R.err("地区只能是 hk / jp / sg / us / eu,或留空");
+        }
+        boolean expireGiven = nodeUpdateDto.getExpireDate() != null;
+        java.time.LocalDate expireDate = null;
+        if (expireGiven) {
+            String s = nodeUpdateDto.getExpireDate().trim();
+            if (!s.isEmpty()) {
+                try {
+                    expireDate = java.time.LocalDate.parse(s);
+                } catch (Exception e) {
+                    return R.err("到期日格式应为 2026-12-31");
+                }
+            }
+        }
+        boolean quotaGiven = nodeUpdateDto.getQuotaGb() != null;
+        Integer quotaGb = null;
+        if (quotaGiven) {
+            String s = nodeUpdateDto.getQuotaGb().trim();
+            if (!s.isEmpty()) {
+                try {
+                    quotaGb = Integer.parseInt(s);
+                } catch (Exception e) {
+                    return R.err("流量额度要填整数(GB)");
+                }
+                if (quotaGb <= 0) {
+                    quotaGb = null;
+                }
+            }
+        }
+        boolean resetGiven = nodeUpdateDto.getResetDay() != null;
+        Integer resetDay = resetGiven ? Math.max(1, Math.min(31, nodeUpdateDto.getResetDay())) : null;
+        boolean modeGiven = nodeUpdateDto.getTrafficMode() != null;
+        String trafficMode = null;
+        if (modeGiven) {
+            String m = nodeUpdateDto.getTrafficMode().trim();
+            trafficMode = (m.equals("out") || m.equals("max")) ? m : "both";
+        }
+        boolean showGiven = nodeUpdateDto.getPublicShow() != null;
+        Integer publicShow = showGiven ? (Boolean.TRUE.equals(nodeUpdateDto.getPublicShow()) ? 1 : 0) : null;
+        boolean publicNameGiven = nodeUpdateDto.getPublicName() != null;
+        String publicName = publicNameGiven ? nodeUpdateDto.getPublicName().trim() : null;
+        if (publicName != null && publicName.length() > 64) {
+            publicName = publicName.substring(0, 64);
+        }
+
         //1.1 如果节点在线 且传入更新的 http/tls/socks 任意一项与数据库不一致，则通过 WS 通知节点更新设置
         boolean online = node.getStatus() != null && node.getStatus() == 1;
         Integer newHttp = nodeUpdateDto.getHttp();
@@ -205,6 +256,36 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
             this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Node>()
                     .eq(Node::getId, updateNode.getId())
                     .set(Node::getServerIpv6, null));
+        }
+
+        // 2.1 地区 / 到期 / 额度:和上面分开更新,因为「清空」要显式写 NULL(updateById 会跳过 null)
+        if (result && (regionGiven || expireGiven || quotaGiven || resetGiven
+                || modeGiven || showGiven || publicNameGiven)) {
+            com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Node> meta =
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<>();
+            meta.eq(Node::getId, updateNode.getId());
+            if (regionGiven) {
+                meta.set(Node::getRegion, region.isEmpty() ? null : region);
+            }
+            if (expireGiven) {
+                meta.set(Node::getExpireDate, expireDate);
+            }
+            if (quotaGiven) {
+                meta.set(Node::getQuotaGb, quotaGb);
+            }
+            if (resetGiven) {
+                meta.set(Node::getResetDay, resetDay);
+            }
+            if (modeGiven) {
+                meta.set(Node::getTrafficMode, trafficMode);
+            }
+            if (showGiven) {
+                meta.set(Node::getPublicShow, publicShow);
+            }
+            if (publicNameGiven) {
+                meta.set(Node::getPublicName, publicName == null || publicName.isEmpty() ? null : publicName);
+            }
+            this.update(meta);
         }
 
         // 更新隧道入口ip
