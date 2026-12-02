@@ -716,16 +716,15 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             // 2. 线路别名(scope=line,ref_key 用 SubNames.lineKey 的口径:机器id|落地id,直连落地记 0)
             //    中转:这条落地没了 → 全车友的别名一起删。
             //    直连:别名是按「机器」共用的,同机还有别的直连协议在用就不能删(和 clearLineAliasIfEmpty 同判据)。
+            //    走 store 的按车友删(它自己判表可用、自己吞异常):别名表万一没建成也不会打断后面几项清理。
             String lineKey = SubNames.lineKey(nodeId, landingId);
             int aliasRows = 0;
-            if (landingId != null) {
-                aliasRows = jdbc.update(
-                        "DELETE FROM `user_node_name` WHERE `scope` = 'line' AND `ref_key` = ?", lineKey);
-            } else {
-                for (Long uid : lineAliasUsers(lineKey)) {
-                    if (uid != null && lineInboundUsers(uid, nodeId, null).isEmpty()) {
-                        aliasRows += nodeNameStore.deleteUserLine(uid, lineKey);
-                    }
+            for (Long uid : lineAliasUsers(lineKey)) {
+                if (uid == null) {
+                    continue;
+                }
+                if (landingId != null || lineInboundUsers(uid, nodeId, null).isEmpty()) {
+                    aliasRows += nodeNameStore.deleteUserLine(uid, lineKey);
                 }
             }
 
@@ -756,8 +755,13 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
             }
             int speedRows = 0;
             for (SpeedLimit rule : speedLimitService.list(sw)) {
-                if (speedLimitService.removeById(rule.getId())) {
-                    speedRows++;
+                try {
+                    if (speedLimitService.removeById(rule.getId())) {
+                        speedRows++;
+                    }
+                } catch (Exception e) {
+                    // 单条删不掉不影响别的规则和前面的清理
+                    log.warn("删除线路限速规则[" + rule.getId() + "]失败(不影响原操作): " + e.getMessage());
                 }
             }
 
