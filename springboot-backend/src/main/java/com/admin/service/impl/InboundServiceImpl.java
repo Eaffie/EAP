@@ -33,6 +33,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -85,6 +86,14 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
     /** 车友节点名(只进该车友订阅);表没建成时 load 返回空,订阅照旧 */
     @Autowired
     private com.admin.common.task.UserNodeNameStore nodeNameStore;
+
+    /**
+     * 线路清空时按 ref_key 全车友清 user_node_name 用。
+     * UserNodeNameStore 只有「按车友删」的方法,而线路清空要清的是所有引用这条线路的车友,
+     * 所以这里直接走 JDBC(和 NodePurgeService 清线路别名同一个库、同一张表)。
+     */
+    @Autowired
+    private JdbcTemplate jdbc;
 
     /**
      * 「重推配置」:整机恢复 —— 先推 sing-box,再把该机器下所有 gost 转发服务重建一遍。
@@ -286,6 +295,9 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         R push = pushNodeSingbox(created.getNodeId());
         if (push.getCode() != 0) {
             this.removeById(created.getId());
+            // 建了又回滚也是一条「入站被删」的路径:如果它恰好是这条线路的最后一条协议,
+            // 线路残留(别的车友的 inbound_line / 别名 / 线路限速)同样要清干净
+            purgeLineIfEmpty(created.getNodeId(), created.getLandingId(), created.getId());
             return push;
         }
         return R.ok(created);
@@ -637,6 +649,10 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         }
         this.removeById(id);
         nodeNameStore.deleteInbound(id); // 吞异常,不影响删除
+        // 【线路已清空 → 全车友一起清】删协议留下线路残留的根因就在这一行:
+        // inbound 删了,inbound_line 还留着 → 落地被删后就成了「落地#13」这种僵尸行。
+        // 判定与清理都收在 purgeLineIfEmpty 里(全车友,不带 user_id 过滤)。
+        purgeLineIfEmpty(in.getNodeId(), in.getLandingId(), in.getId());
         // 和取消分配同一个口径:这是车友在这条线路上最后一个协议 → 线路别名也清掉
         // (清空某机器的协议走 deleteInboundsByNode → 逐条进这里,一样覆盖)
         for (Long uid : removedUsers) {
@@ -644,6 +660,127 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
         }
         pushNodeSingbox(in.getNodeId());
         return R.ok();
+    }
+
+    /**
+     * 【线路清空清理】一条线路(中转 = 机器 × 落地;直连 = 机器 × 入站)只要已经一条协议都不剩,
+     * 就把所有车友在这条线路上的残留一起清掉 —— 这是「以线路为核心,不以车友为核心」。
+     *
+     * 为什么必须按线路而不是按车友:线路才是主体。协议删光后,这条线路对谁都不存在了,
+     * 但 inbound_line 是按「车友 × 线路」存的,不知道有多少车友引用过它 —— 以前只删
+     * inbound / inbound_user / user_node_name,不删 inbound_line,于是留下指向已删落地的僵尸行
+     * (页面上就是「落地#13」)。这里一次清全车友,不留任何孤儿。
+     *
+     * 清理四样(凡是按线路维度存的都在这里):
+     *   1. inbound_line —— 全车友的分配记录(中转按 node+landing,直连按 node+inbound)
+     *   2. user_node_name(scope=line)—— 全车友的线路别名;直连别名是整机共用的,同机还有直连协议时保留
+     *   3. user_node_name(scope=inbound)—— 该线路下每个协议的名字(全车友)
+     *   4. speed_limit —— 这条线路自己的限速规则(直连只删本入站的规则,整机老规则不动)
+     * 除这四样外,没有别的表按 (node_id, landing_id) / (node_id, inbound_id) 存线路数据
+     * (account_pause / auto_pause_skip 是按转发 id 的,转发在删协议时已经清掉,不归线路管)。
+     *
+     * 【只在真的清空时动手】还有任何一条协议在用就直接返回:删掉六条协议里的第一条,
+     * 不能把整条线路、别的车友的分配记录一起删了。
+     *
+     * 【全部吞异常】这是删协议/删机器之后收尾的一步,清理失败只记日志,绝不能让主操作报错
+     * (和 nodeNameStore 的级联清理一个风格)。原方法有 @Transactional 的照样在事务里跑。
+     */
+    private void purgeLineIfEmpty(Long nodeId, Long landingId, Long inboundId) {
+        try {
+            if (nodeId == null) {
+                return;
+            }
+            if (landingId != null) {
+                // 中转:该落地在这台机器下还有协议 → 线路没清空
+                long left = this.count(new QueryWrapper<Inbound>()
+                        .eq("node_id", nodeId).eq("landing_id", landingId));
+                if (left > 0) {
+                    return;
+                }
+            } else {
+                // 直连:入站记录还在(或没给 id)就不算清空
+                if (inboundId == null || this.getById(inboundId) != null) {
+                    return;
+                }
+            }
+
+            // 1. inbound_line:所有车友的分配记录(全车友,不带 user_id 过滤)
+            QueryWrapper<InboundLine> lw = new QueryWrapper<InboundLine>().eq("node_id", nodeId);
+            if (landingId != null) {
+                lw.eq("landing_id", landingId);
+            } else {
+                lw.isNull("landing_id").eq("inbound_id", inboundId);
+            }
+            int lineRows = inboundLineMapper.delete(lw);
+
+            // 2. 线路别名(scope=line,ref_key 用 SubNames.lineKey 的口径:机器id|落地id,直连落地记 0)
+            //    中转:这条落地没了 → 全车友的别名一起删。
+            //    直连:别名是按「机器」共用的,同机还有别的直连协议在用就不能删(和 clearLineAliasIfEmpty 同判据)。
+            String lineKey = SubNames.lineKey(nodeId, landingId);
+            int aliasRows = 0;
+            if (landingId != null) {
+                aliasRows = jdbc.update(
+                        "DELETE FROM `user_node_name` WHERE `scope` = 'line' AND `ref_key` = ?", lineKey);
+            } else {
+                for (Long uid : lineAliasUsers(lineKey)) {
+                    if (uid != null && lineInboundUsers(uid, nodeId, null).isEmpty()) {
+                        aliasRows += nodeNameStore.deleteUserLine(uid, lineKey);
+                    }
+                }
+            }
+
+            // 3. 该线路下每个协议的车友名字(scope=inbound,ref_key=入站 id,全车友)。
+            //    中转清空时协议已经全删了、名字在各自 deleteInbound 时已清;这里再按线路兜一次。
+            java.util.List<Long> gone = new java.util.ArrayList<>();
+            if (landingId == null) {
+                gone.add(inboundId);
+            } else {
+                for (Inbound in : this.list(new QueryWrapper<Inbound>()
+                        .eq("node_id", nodeId).eq("landing_id", landingId))) {
+                    gone.add(in.getId());
+                }
+            }
+            for (Long iid : gone) {
+                nodeNameStore.deleteInbound(iid);
+            }
+
+            // 4. 线路级限速规则:中转删该落地那条;直连只删本入站自己的那条
+            //    (inbound_id 为空的「整机直连」老规则管着同机别的直连,不能动)。
+            //    节点上已下发的限速器不在这里删(节点可能离线,删失败会打断后面的清理);
+            //    CheckGostConfigAsync 对账时会把它当孤儿清掉,和 removeById 的老做法一致。
+            QueryWrapper<SpeedLimit> sw = new QueryWrapper<SpeedLimit>().eq("node_id", nodeId);
+            if (landingId != null) {
+                sw.eq("landing_id", landingId);
+            } else {
+                sw.isNull("landing_id").eq("inbound_id", inboundId);
+            }
+            int speedRows = 0;
+            for (SpeedLimit rule : speedLimitService.list(sw)) {
+                if (speedLimitService.removeById(rule.getId())) {
+                    speedRows++;
+                }
+            }
+
+            log.warn("线路已清空,清理全车友残留 node=" + nodeId + " landing=" + landingId
+                    + " inbound=" + inboundId + ": 分配 " + lineRows + " 条、别名 " + aliasRows
+                    + " 条、限速规则 " + speedRows + " 条");
+        } catch (Exception e) {
+            // 清理失败不能把删协议/删机器搞挂 —— 只记日志(下次同一线路再触发时会重试)
+            log.warn("清理已清空线路的残留失败(不影响原操作) node=" + nodeId + " landing=" + landingId
+                    + " inbound=" + inboundId + ": " + e.getMessage());
+        }
+    }
+
+    /** 存过这条线路别名的车友(全车友,不按 user_id 过滤);表不可用/出错 → 空 */
+    private java.util.List<Long> lineAliasUsers(String lineKey) {
+        try {
+            return jdbc.queryForList(
+                    "SELECT `user_id` FROM `user_node_name` WHERE `scope` = 'line' AND `ref_key` = ?",
+                    Long.class, lineKey);
+        } catch (Exception e) {
+            log.warn("查线路别名的车友失败(按没有别名处理): " + e.getMessage());
+            return java.util.Collections.emptyList();
+        }
     }
 
     @Override
