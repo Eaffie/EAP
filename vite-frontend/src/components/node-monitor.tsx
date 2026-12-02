@@ -189,7 +189,7 @@ export default function NodeMonitorModal({ node, scope, onClose }: { node: any |
           )}
           {!loading && probe && (
             <div className="rounded-xl border border-divider bg-content1/60 p-3 mt-1">
-              <div className="text-xs font-medium text-default-600 mb-2">延迟(TCP 建连,毫秒)· 每 5 分钟测一次</div>
+              <div className="text-xs font-medium text-default-600 mb-2">延迟(TCP 建连, ms)· 每 5 分钟测一次</div>
               {!probe.supported ? (
                 <div className="text-xs text-default-500 leading-relaxed py-3">
                   这台转发机的节点程序是 {probe.version || "旧版本"},延迟监测需要 {probe.minVersion} 及以上。

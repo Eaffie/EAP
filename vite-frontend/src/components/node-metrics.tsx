@@ -507,7 +507,8 @@ function HistoryDots({
 }) {
   const shown = points.slice(-count);
   return (
-    <div className="flex min-w-0 flex-1 items-center justify-end overflow-hidden" style={{ gap }}>
+    // justify-start:圆点紧跟在延迟数字后面(原来是 justify-end,被推到最右边、看起来像丢包的)
+    <div className="flex min-w-0 flex-1 items-center justify-start overflow-hidden" style={{ gap }}>
       {shown.map((p, i) => (
         <span
           key={i}

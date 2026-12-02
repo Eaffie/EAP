@@ -136,6 +136,16 @@ public class MonitorController {
                 settings.set(k, v);
             }
         }
+        // 状态页访问路径:单独校验(大小写/字符/保留字),不合规直接拒绝,不做静默回退
+        if (p.containsKey(MonitorSettings.STATUS_PATH)) {
+            Object pathObj = p.get(MonitorSettings.STATUS_PATH);
+            String path = pathObj == null ? "" : pathObj.toString();
+            String pathErr = MonitorSettings.checkStatusPath(path);
+            if (pathErr != null) {
+                return R.err(pathErr);
+            }
+            settings.set(MonitorSettings.STATUS_PATH, MonitorSettings.normalizeStatusPath(path));
+        }
         // 卡片「显示哪些模块」:两套布尔开关(监控页 show_* / 转发机页 card_*)统一存 "1"/"0"
         for (String k : MonitorSettings.TOGGLE_KEYS) {
             if (p.containsKey(k)) {

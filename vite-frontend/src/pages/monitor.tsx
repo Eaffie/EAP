@@ -342,16 +342,68 @@ function Targets() {
   );
 }
 
+// 状态页访问路径的校验:和后端 MonitorSettings.checkStatusPath 同一套规则。
+// status 是默认值,始终放行(改成别的路径后 /status 会自动跳到新路径)。
+const RESERVED_STATUS_PATHS = new Set([
+  "api", "admin", "flow", "dashboard", "forward", "inbound", "relay-landing", "relay", "landing",
+  "guide", "my-sub", "tunnel", "node", "user", "profile", "limit", "config", "dns", "settings",
+  "monitor", "status", "login", "change-password", "assets", "static", "favicon.ico",
+  "index.html", "robots.txt",
+]);
+
+const checkStatusPath = (raw: string): string | null => {
+  const p = raw.trim().toLowerCase();
+  if (!p) return "访问路径不能为空";
+  if (p.length > 32) return "访问路径只能是 1~32 位";
+  if (!/^[a-z0-9_-]+$/.test(p)) return "只能用 小写字母、数字、- 和 _";
+  if (/^[-_]/.test(p) || /[-_]$/.test(p)) return "不能以 - 或 _ 开头或结尾";
+  if (p !== "status" && RESERVED_STATUS_PATHS.has(p)) return "这个路径被系统占用了,换一个";
+  return null;
+};
+
 function StatusSettings() {
   const [s, setS] = useState<any>(null);
-  useEffect(() => { getMonitorSettings().then((r: any) => r.code === 0 && setS(r.data)); }, []);
+  // 路径输入框单独存草稿:没保存前不影响下面的完整 URL / 复制 / 打开
+  const [path, setPath] = useState("");
+  const [savingPath, setSavingPath] = useState(false);
+  useEffect(() => {
+    getMonitorSettings().then((r: any) => {
+      if (r.code !== 0) return;
+      setS(r.data);
+      setPath(r.data?.status_path || "status");
+    });
+  }, []);
   if (!s) return <div className="flex justify-center py-16"><Spinner /></div>;
-  const url = `${window.location.origin}/status`;
+
+  const savedPath = (s.status_path || "status").toLowerCase();
+  const draftPath = path.trim().toLowerCase();
+  const pathError = checkStatusPath(draftPath);
+  const pathDirty = draftPath !== savedPath;
+  const url = `${window.location.origin}/${savedPath}`;
   const save = async (patch: any) => {
     const next = { ...s, ...patch };
     setS(next);
     const r: any = await saveMonitorSettings({ status_enabled: next.status_enabled, status_title: next.status_title });
     r.code === 0 ? toast.success("已保存") : toast.error(r.msg || "保存失败");
+  };
+  const savePath = async () => {
+    if (pathError) {
+      toast.error(pathError);
+      return;
+    }
+    setSavingPath(true);
+    try {
+      const r: any = await saveMonitorSettings({ status_path: draftPath });
+      if (r.code === 0) {
+        setS({ ...s, status_path: draftPath });
+        setPath(draftPath);
+        toast.success("已保存,新路径立刻生效");
+      } else {
+        toast.error(r.msg || "保存失败");
+      }
+    } finally {
+      setSavingPath(false);
+    }
   };
   return (
     <Card className="max-w-2xl border border-divider">
@@ -365,10 +417,31 @@ function StatusSettings() {
         </div>
         <Input label="页面标题" value={s.status_title || ""} onValueChange={(v) => setS({ ...s, status_title: v })}
           onBlur={() => save({})} />
-        <div className="flex items-center gap-2">
-          <code className="flex-1 text-xs font-mono bg-default-100 rounded px-2 py-2 break-all">{url}</code>
-          <Button size="sm" variant="flat" onPress={() => copyTextToClipboard(url).then((ok) => ok ? toast.success("已复制") : toast.error("复制失败,手动选中复制"))}>复制</Button>
-          <Button size="sm" variant="flat" onPress={() => window.open(url, "_blank")}>打开</Button>
+        <div className="space-y-2 rounded-xl border border-default-200 p-3">
+          <div>
+            <div className="text-sm">访问路径</div>
+            <div className="text-[11px] text-default-500">只填 / 后面的后缀,1~32 位,只能用 小写字母、数字、- 和 _(大写会自动转小写)</div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="break-all font-mono text-xs text-default-500">{window.location.origin}/</span>
+            <Input size="sm" className="w-44" value={path} aria-label="状态页访问路径"
+              onValueChange={(v) => setPath(v.toLowerCase())}
+              onBlur={() => setPath((v) => v.trim().toLowerCase())} />
+          </div>
+          <div className={pathError ? "text-xs text-danger" : "text-xs text-success"}>
+            {pathError ? `✗ ${pathError}` : "✓ 可用"}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" color="primary" isLoading={savingPath} isDisabled={!!pathError || !pathDirty}
+              onPress={savePath}>保存路径</Button>
+            <Button size="sm" variant="flat" onPress={() => copyTextToClipboard(url).then((ok) => ok ? toast.success("已复制") : toast.error("复制失败,手动选中复制"))}>复制链接</Button>
+            <Button size="sm" variant="flat" onPress={() => window.open(url, "_blank")}>打开</Button>
+          </div>
+          <div className="break-all font-mono text-[11px] text-default-500">{url}</div>
+          {s.status_enabled !== "1" && (
+            <div className="text-[11px] text-warning">状态页当前是关闭的,路径可以先改,打开状态页后才生效。</div>
+          )}
+          <div className="text-[11px] text-default-500">改了之后旧链接会自动跳到新链接:访问 /status 会跳到新地址。</div>
         </div>
         <p className="text-xs text-default-500">哪些转发机显示、显示什么名字,在「转发机」页每台机器的「编辑 → 监控与额度」里设。</p>
         <p className="text-xs text-default-500">状态页上的三网延迟,和本页「延迟目标」里不是 card 专属的目标一致;和转发机卡片各自独立。</p>

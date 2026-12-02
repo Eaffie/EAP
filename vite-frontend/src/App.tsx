@@ -1,4 +1,4 @@
-import { Route, Routes, useNavigate, Navigate } from "react-router-dom";
+import { Route, Routes, useNavigate, Navigate, useParams } from "react-router-dom";
 import { useEffect, useState } from "react";
 
 import IndexPage from "@/pages/index";
@@ -26,6 +26,7 @@ import H5SimpleLayout from "@/layouts/h5-simple";
 
 import { isLoggedIn, isAdmin } from "@/utils/auth";
 import { siteConfig } from "@/config/site";
+import Network from "@/api/network";
 
 // 检测是否为H5模式
 const useH5Mode = () => {
@@ -127,6 +128,65 @@ const LoginRoute = () => {
   }
   
   return <IndexPage />;
+};
+
+/**
+ * 公开状态页的访问路径(后台「监控 → 状态页 → 访问路径」可改,存在 monitor_setting.status_path)。
+ * 路由每次渲染都要拿它比对,所以在模块级缓存一次:同一页面生命周期内多个路由切换只请求一次。
+ */
+const DEFAULT_STATUS_PATH = "status";
+let cachedStatusPath: string | null = null;
+let statusPathPending: Promise<string> | null = null;
+
+/** 和后台同口径:去首尾空格、转小写;空值按默认 status 处理 */
+const normalizeStatusPath = (raw: unknown): string => {
+  if (typeof raw !== "string") return DEFAULT_STATUS_PATH;
+  const p = raw.trim().toLowerCase();
+  return p || DEFAULT_STATUS_PATH;
+};
+
+const loadStatusPath = (): Promise<string> => {
+  if (cachedStatusPath) return Promise.resolve(cachedStatusPath);
+  if (!statusPathPending) {
+    statusPathPending = Network.get("/open_api/status_path")
+      .then((r: any) => {
+        const p = r && r.code === 0 && r.data ? normalizeStatusPath(r.data.path) : DEFAULT_STATUS_PATH;
+        cachedStatusPath = p;
+        return p;
+      })
+      .catch(() => DEFAULT_STATUS_PATH)
+      .finally(() => { statusPathPending = null; });
+  }
+  return statusPathPending;
+};
+
+/**
+ * 状态页路由:参数和后台配置一致才渲染 StatusPage,不一致就悄悄回登录页 ——
+ * 不提示 404,免得别人拿路径瞎试还能看出哪个存在。
+ * fixedDefault=true 是老的 /status:配置成别的路径时自动跳到新路径(旧链接不失效)。
+ */
+const StatusRoute = ({ fixedDefault = false }: { fixedDefault?: boolean }) => {
+  const { statusPath } = useParams<{ statusPath: string }>();
+  // 有缓存就直接用,避免先闪一下登录页再跳回来
+  const [configured, setConfigured] = useState<string | null>(cachedStatusPath);
+
+  useEffect(() => {
+    let alive = true;
+    loadStatusPath().then((p) => { if (alive) setConfigured(p); });
+    return () => { alive = false; };
+  }, []);
+
+  if (configured === null) {
+    // 配置还没拿到:先占位,不做任何跳转
+    return <div className="min-h-screen bg-white dark:bg-black" />;
+  }
+
+  if (fixedDefault) {
+    return configured === DEFAULT_STATUS_PATH
+      ? <StatusPage />
+      : <Navigate to={"/" + configured} replace />;
+  }
+  return statusPath === configured ? <StatusPage /> : <Navigate to="/" replace />;
 };
 
 function App() {
@@ -285,8 +345,11 @@ function App() {
           </ProtectedRoute>
         }
       />
-      {/* 公开状态页:不登录也能看,面板里没打开时只显示「未开启」 */}
-      <Route path="/status" element={<StatusPage />} />
+      {/* 公开状态页:不登录也能看,面板里没打开时只显示「未开启」。
+          路径可自定义(status_path);/status 是默认值,也永远兼容(配置成别的路径时自动跳过去) */}
+      <Route path="/status" element={<StatusRoute fixedDefault />} />
+      {/* 自定义状态页路径。动态路由必须放最后,不能挡在静态路由前面 */}
+      <Route path="/:statusPath" element={<StatusRoute />} />
     </Routes>
   );
 }

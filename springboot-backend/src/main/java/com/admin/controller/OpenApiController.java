@@ -8,12 +8,15 @@ import javax.servlet.http.HttpServletResponse;
 import com.admin.common.utils.Md5Util;
 import com.admin.entity.User;
 import com.admin.entity.UserTunnel;
+import com.admin.monitor.MonitorSettings;
 import com.admin.service.InboundService;
 import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
+import javax.annotation.Resource;
+import java.util.Map;
 import java.util.Objects;
 
 @RestController
@@ -23,6 +26,18 @@ public class OpenApiController extends BaseController {
 
     @Autowired
     private InboundService inboundService;
+
+    @Resource
+    private MonitorSettings monitorSettings;
+
+    /**
+     * 公开状态页的访问路径。前端路由要拿它做比对,所以必须免登录。
+     * 只回路径本身 —— 不返回 status_enabled / status_title 等任何其它设置。
+     */
+    @GetMapping("/status_path")
+    public R statusPath() {
+        return R.ok(Map.of("path", monitorSettings.statusPath()));
+    }
 
     /** 订阅:按 token 返回该用户所有协议链接的 base64(客户端订阅用,免登录) */
     @GetMapping("/sub")

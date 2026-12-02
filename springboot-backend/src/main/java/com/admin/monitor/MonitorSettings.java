@@ -3,10 +3,15 @@ package com.admin.monitor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
+import javax.annotation.PostConstruct;
 import javax.annotation.Resource;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** monitor_setting 表的读写。没配过的项一律返回默认值 —— 默认就是「全关」 */
 @Component
@@ -22,6 +27,19 @@ public class MonitorSettings {
     public static final String TRAFFIC_ALERT = "alert_traffic";
     public static final String STATUS_ENABLED = "status_enabled";
     public static final String STATUS_TITLE = "status_title";
+    /** 公开状态页的访问路径(只存后缀,不带 /),默认 status */
+    public static final String STATUS_PATH = "status_path";
+    public static final String DEFAULT_STATUS_PATH = "status";
+
+    /**
+     * 这些后缀已经被现有页面/接口占用,不允许用户新设成它们。
+     * status 是默认值,单独放行(用户可以把路径改走,但 status 永远能访问)。
+     */
+    private static final Set<String> RESERVED_STATUS_PATHS = new HashSet<>(Arrays.asList(
+            "api", "admin", "flow", "dashboard", "forward", "inbound", "relay-landing", "relay", "landing",
+            "guide", "my-sub", "tunnel", "node", "user", "profile", "limit", "config", "dns", "settings",
+            "monitor", "status", "login", "change-password", "assets", "static", "favicon.ico",
+            "index.html", "robots.txt"));
 
     /**
      * 卡片上显示哪些模块(监控页「显示」tab 勾选,默认全开)。
@@ -81,6 +99,7 @@ public class MonitorSettings {
         m.put(TRAFFIC_ALERT, "1");
         m.put(STATUS_ENABLED, "0");
         m.put(STATUS_TITLE, "节点状态");
+        m.put(STATUS_PATH, DEFAULT_STATUS_PATH);
         // 显示开关默认全开:升级上来的老用户看到的还是原来的卡片,不会被突然藏掉模块
         for (String k : SHOW_KEYS) {
             m.put(k, "1");
@@ -118,6 +137,54 @@ public class MonitorSettings {
 
     public void set(String k, String v) {
         jdbc.update("INSERT INTO monitor_setting (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)", k, v);
+    }
+
+    /**
+     * 启动时把 status_path 的默认值落库(幂等:行已存在且非空就什么都不改)。
+     * 读的时候 DEFAULTS 已经兜底,所以即使这里失败(表还没建好)也不影响启动和读取。
+     */
+    @PostConstruct
+    void ensureStatusPathRow() {
+        try {
+            jdbc.update("INSERT INTO monitor_setting (k, v) VALUES (?, ?) "
+                            + "ON DUPLICATE KEY UPDATE v = IF(v IS NULL OR v = '', VALUES(v), v)",
+                    STATUS_PATH, DEFAULT_STATUS_PATH);
+        } catch (Exception ignored) {
+            // 表还没建出来:照旧按默认值处理
+        }
+    }
+
+    /** 去掉首尾空格并转小写 —— 前端输入也按这个口径处理 */
+    public static String normalizeStatusPath(String raw) {
+        return raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /** 校验失败返回给用户看的原因,合法返回 null */
+    public static String checkStatusPath(String raw) {
+        String p = normalizeStatusPath(raw);
+        if (p.isEmpty()) {
+            return "访问路径不能为空";
+        }
+        if (p.length() > 32) {
+            return "访问路径只能是 1~32 位";
+        }
+        if (!p.matches("^[a-z0-9_-]+$")) {
+            return "只能用 小写字母、数字、- 和 _";
+        }
+        if (p.startsWith("-") || p.startsWith("_") || p.endsWith("-") || p.endsWith("_")) {
+            return "不能以 - 或 _ 开头或结尾";
+        }
+        // status 是默认值,始终允许;/status 永远兼容,只是配置成别的路径时会自动跳过去
+        if (!DEFAULT_STATUS_PATH.equals(p) && RESERVED_STATUS_PATHS.contains(p)) {
+            return "这个路径被系统占用了,换一个";
+        }
+        return null;
+    }
+
+    /** 当前生效的状态页路径;库里存了非法值(手改/老数据)时回退默认,别让公开页打不开 */
+    public String statusPath() {
+        String p = normalizeStatusPath(get(STATUS_PATH));
+        return checkStatusPath(p) == null ? p : DEFAULT_STATUS_PATH;
     }
 
     /** Telegram 两项都填了才算开启告警 */
