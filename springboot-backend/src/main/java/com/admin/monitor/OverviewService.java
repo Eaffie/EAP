@@ -80,6 +80,11 @@ public class OverviewService {
             o.put("mem", l == null ? null : l.get("mem"));
             o.put("rxRate", l == null ? null : l.get("rxRate"));
             o.put("txRate", l == null ? null : l.get("txRate"));
+            // 瞬时速度(节点最近一次上报的窗口):页面「网速」用它,测速时数字立刻动。
+            // 拿不到就退回分钟平均,绝不给 null。纯内存读取,不查库。
+            long[] live = com.admin.monitor.MetricCollector.liveSpeed(((Number) id).longValue());
+            o.put("rxNow", live == null ? (l == null ? null : l.get("rxRate")) : live[0]);
+            o.put("txNow", live == null ? (l == null ? null : l.get("txRate")) : live[1]);
             o.put("probes", probes.getOrDefault(id, List.of()));
             // 地区:只用来给延迟上色(前端按地区分档),公开状态页也带 —— 不是敏感信息
             o.put("region", n.get("region"));

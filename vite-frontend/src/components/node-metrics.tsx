@@ -500,6 +500,20 @@ export function OsIcon({ os, className = "" }: { os?: string | null; className?:
 // ==================== 数据类型 ====================
 
 export type ProbePoint = { avg: number | null; loss: number };
+
+/**
+ * 三网目标名缩写:库里的名字可能是「上海电信 / 北京联通 / 广东移动」,
+ * 卡片上只留运营商两个字(省出宽度给数字和圆点)。
+ * 用户自定义的目标(名字里没有这三家)最多留 4 个字,不硬掰。
+ */
+export const shortCarrier = (name?: string | null): string => {
+  const n = (name || "").trim();
+  if (!n) return "?";
+  if (n.includes("电信")) return "电信";
+  if (n.includes("联通")) return "联通";
+  if (n.includes("移动")) return "移动";
+  return n.length > 4 ? n.slice(0, 4) : n;
+};
 /** scope: monitor 只在监控页 / card 只在转发机页 / both 两边都有(前端按页面过滤) */
 export type MonitorProbe = { targetId: number; name: string; avg: number | null; loss: number | null; scope?: string | null };
 
@@ -795,23 +809,25 @@ export function NodeStats({
                 return (
                   <div
                     key={pb.targetId}
-                    className="flex items-center gap-1.5 whitespace-nowrap"
-                    // 整行 hover 就能看到这串圆点是什么(卡片上没地方写「每 5 分钟一个」)
-                    title={mode === "monitor" ? undefined : "最近 10 次采样(约 50 分钟)"}
+                    className="flex items-center gap-1 whitespace-nowrap"
+                    title={[
+                      pb.name,
+                      pb.avg == null ? "不通" : `${Math.round(pb.avg)} ms`,
+                      `丢包 ${Math.round(pb.loss || 0)}%`,
+                      mode === "monitor" ? "每 5 分钟一个点" : "最近 10 次采样(约 50 分钟)",
+                    ].join(" · ")}
                   >
                     <span
                       className="h-1.5 w-1.5 shrink-0 rounded-full"
                       style={{ backgroundColor: dotColor(pb.avg, region) }}
                     />
-                    <span className="w-12 shrink-0 truncate text-[11px] text-default-500" title={pb.name}>
-                      {pb.name}
-                    </span>
+                    <span className="shrink-0 text-[11px] text-default-500">{shortCarrier(pb.name)}</span>
                     {showDelay ? (
                       <span
-                        className="w-[3.2rem] shrink-0 text-right font-mono text-[13px] tabular-nums"
+                        className="shrink-0 text-right font-mono text-[13px] tabular-nums"
                         style={{ color: levelColor(dLv) }}
                       >
-                        {pb.avg == null ? "不通" : `${Math.round(pb.avg)} ms`}
+                        {pb.avg == null ? "不通" : `${Math.round(pb.avg)}ms`}
                       </span>
                     ) : null}
                     {showDelay && (
@@ -825,13 +841,21 @@ export function NodeStats({
                     )}
                     {showLoss ? (
                       <span
-                        className="w-[3.4rem] shrink-0 text-right font-mono text-[13px] tabular-nums"
+                        className="ml-0.5 shrink-0 text-right font-mono text-[13px] tabular-nums"
                         style={{ color: levelColor(lLv) }}
-                        title={pb.loss == null ? undefined : `丢包 ${pb.loss}%`}
                       >
-                        {`丢包 ${Math.round(pb.loss || 0)}%`}
+                        {`${Math.round(pb.loss || 0)}%`}
                       </span>
                     ) : null}
+                    {showLoss && (
+                      <HistoryDots
+                        points={pts}
+                        color={(pt) => levelColor(lossLevel(pt.loss))}
+                        count={dotCount}
+                        size={dotSize}
+                        gap={dotGap}
+                      />
+                    )}
                   </div>
                 );
               })}

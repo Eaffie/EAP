@@ -50,7 +50,8 @@ function Overview({ ver, settings, onChart }: {
   }, []);
   useEffect(() => {
     load();
-    const t = setInterval(load, 30000);
+    // 5 秒刷一次:网速要跟着测速一起动。接口是一次聚合查询,8 台机器成本可忽略
+    const t = setInterval(load, 5000);
     return () => clearInterval(t);
   }, [load, ver]);
 

@@ -41,6 +41,19 @@ public class MetricCollector {
     /** 每个节点上一次的累计收发字节,用来算差值 */
     private final Map<Long, long[]> lastCounters = new ConcurrentHashMap<>();
 
+    /**
+     * 每个节点「上一次上报时算出来的瞬时速度」= {rxBps, txBps}。
+     * 纯内存、随上报顺手写一格,不给数据库加任何负担。
+     * 页面要「测速时数字马上涨」就得看它 —— 分钟平均要等这一分钟走完才动。
+     */
+    private static final Map<Long, long[]> liveSpeed = new ConcurrentHashMap<>();
+
+    /** 节点最近一次上报的瞬时速度(字节/秒)。没上报过 = null */
+    public static long[] liveSpeed(long nodeId) {
+        long[] v = liveSpeed.get(nodeId);
+        return v == null ? null : new long[]{v[0], v[1]};
+    }
+
     static class Bucket {
         final long nodeId;
         final long ts;
@@ -94,6 +107,20 @@ public class MetricCollector {
         if (last != null && rx >= last[0] && tx >= last[1]) {
             dRx = rx - last[0];
             dTx = tx - last[1];
+        }
+        // 瞬时速度:节点 2 秒报一次,差值 / 2 秒。累计值变小(重启/清零)就归零,
+        // 不让一个负数把页面上的速度顶成天文数字。
+        long[] prevLive = liveSpeed.get(nodeId);
+        long dtMs = 2000;
+        if (prevLive != null && prevLive.length > 2 && prevLive[2] > 0) {
+            dtMs = Math.max(500, Math.min(10_000, now - prevLive[2]));
+        }
+        if (last != null) {
+            long rxBps = rx >= last[0] ? (rx - last[0]) * 1000L / dtMs : 0;
+            long txBps = tx >= last[1] ? (tx - last[1]) * 1000L / dtMs : 0;
+            liveSpeed.put(nodeId, new long[]{rxBps, txBps, now});
+        } else {
+            liveSpeed.put(nodeId, new long[]{0, 0, now});
         }
 
         long minute = now / MINUTE * MINUTE;
