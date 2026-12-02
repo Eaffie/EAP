@@ -350,6 +350,8 @@ function App() {
       <Route path="/status" element={<StatusRoute fixedDefault />} />
       {/* 自定义状态页路径。动态路由必须放最后,不能挡在静态路由前面 */}
       <Route path="/:statusPath" element={<StatusRoute />} />
+      {/* 多层深路径(如 /a/b)也不会白屏:统一回登录页 */}
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }
