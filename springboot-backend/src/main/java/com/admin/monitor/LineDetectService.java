@@ -263,11 +263,14 @@ public class LineDetectService {
                     ct, cu, cm, ts, nodeId);
             // 历史:每次检测都留一行(检测失败时三列都是 NULL)。单独 try/catch:
             // 历史表建不出来也不影响 node 上的「当前值」。
+            // 【三家全部失败时历史写 NULL 而不是 err】历史块用「三列全空」来表示「那天没测成」,
+            // 比三行问号更一眼;node 表仍保留 err,卡片上按运营商单独显示「?」。
+            boolean allFailed = "err".equals(ct) && "err".equals(cu) && "err".equals(cm);
             try {
                 s.jdbc.update("INSERT INTO node_line_history (node_id, ts, line_ct, line_cu, line_cm) " +
                                 "VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE " +
                                 "line_ct = VALUES(line_ct), line_cu = VALUES(line_cu), line_cm = VALUES(line_cm)",
-                        nodeId, ts, ct, cu, cm);
+                        nodeId, ts, allFailed ? null : ct, allFailed ? null : cu, allFailed ? null : cm);
             } catch (Exception e) {
                 log.debug("写入三网线路检测历史失败: {}", e.getMessage());
             }
