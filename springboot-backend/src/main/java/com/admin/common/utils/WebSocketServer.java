@@ -686,6 +686,14 @@ public class WebSocketServer extends TextWebSocketHandler {
                         // 下发延迟监测目标(异步;老版本节点直接跳过)
                         ProbeService.onNodeConnected(nodeId, version);
 
+                        // 三网线路类型检测(1.4.1+):连上先查一次「上次检测是不是超过 12 小时」,
+                        // 到点才真下发;老版本节点在 onNodeConnected 里静默跳过
+                        try {
+                            com.admin.monitor.LineDetectService.onNodeConnected(nodeId, version);
+                        } catch (Exception e) {
+                            log.info("安排三网线路检测失败: {}", e.getMessage());
+                        }
+
                         // 下发面板地址(域名变了让节点跟着改;异步 + 内部全兜异常,失败不影响建连)
                         try {
                             PanelAddrSync.onNodeConnected(nodeId, version);
