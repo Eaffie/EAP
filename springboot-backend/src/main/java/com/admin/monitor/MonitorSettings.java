@@ -159,9 +159,9 @@ public class MonitorSettings {
         return raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
     }
 
-    /** 校验失败返回给用户看的原因,合法返回 null */
+    /** 校验保存时提交的原值:只 trim,不替你改大小写 —— 大写要明确拒绝并说明原因 */
     public static String checkStatusPath(String raw) {
-        String p = normalizeStatusPath(raw);
+        String p = raw == null ? "" : raw.trim();
         if (p.isEmpty()) {
             return "访问路径不能为空";
         }
