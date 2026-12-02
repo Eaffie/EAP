@@ -6,7 +6,6 @@ import { Input } from "@heroui/input";
 import { Switch } from "@heroui/switch";
 import { Spinner } from "@heroui/spinner";
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from "@heroui/modal";
-import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import NodeMonitorModal from "@/components/node-monitor";
 import { NodeStats, NodeTitle, NodeSubLine, fmtBytes, latencyColor } from "@/components/node-metrics";
@@ -42,7 +41,6 @@ function Overview({ ver, settings, onChart }: {
   settings: Record<string, string> | null;
   onChart: (n: any) => void;
 }) {
-  const navigate = useNavigate();
   const [nodes, setNodes] = useState<any[] | null>(null);
   const [failed, setFailed] = useState(false);
   const load = useCallback(() => {
@@ -96,7 +94,7 @@ function Overview({ ver, settings, onChart }: {
               {/* ③④⑤ 指标条 / 网速累计 / 三网 —— 和转发机页同一个组件;这里多一串历史小圆点 */}
               <NodeStats m={shown} settings={settings} mode="monitor" />
 
-              {/* ⑥ 底部:曲线入口 + 到期/额度只读展示(编辑入口已搬到转发机页) */}
+              {/* ⑥ 底部:曲线入口 + 到期/额度只读展示(编辑入口已搬到中转机器页) */}
               <div className="mt-auto flex flex-col gap-1 pt-0.5">
                 <div className="truncate whitespace-nowrap text-[10px] text-default-400" title="到期 / 额度在「转发机」页的「编辑」里改">
                   {left != null
@@ -108,9 +106,6 @@ function Overview({ ver, settings, onChart }: {
                 <div className="flex gap-1.5">
                   <Button size="sm" variant="flat" color="default" className="min-h-7 h-7 flex-1 px-2 text-xs whitespace-nowrap" onPress={() => onChart(n)}>
                     查看曲线
-                  </Button>
-                  <Button size="sm" variant="flat" color="default" className="min-h-7 h-7 flex-1 px-2 text-xs whitespace-nowrap" onPress={() => navigate("/node")}>
-                    去转发机页改
                   </Button>
                 </div>
               </div>

@@ -1085,7 +1085,7 @@ export default function NodePage() {
 
   // 新增转发机
   const handleAdd = () => {
-    setDialogTitle('新增转发机');
+    setDialogTitle('新增中转机器');
     setIsEdit(false);
     setDialogVisible(true);
     resetForm();
@@ -1105,7 +1105,7 @@ export default function NodePage() {
 
   // 编辑转发机
   const handleEdit = (node: Node) => {
-    setDialogTitle('编辑转发机');
+    setDialogTitle('编辑中转机器');
     setIsEdit(true);
     setEditTab('basic');
     setForm({
@@ -1491,7 +1491,7 @@ export default function NodePage() {
       <div className="px-3 lg:px-6 py-8">
         {/* 页面头部:标题 + 卡片/列表切换 + 搜索 + 新增 */}
         <div className="flex items-center justify-between gap-3 mb-6 flex-wrap">
-          <h1 className="text-xl font-bold">转发机</h1>
+          <h1 className="text-xl font-bold">中转机器</h1>
 
           <div className="flex items-center gap-2 flex-wrap">
             {/* 视图切换:没装 @heroui/tabs,两个按钮拼一个分组就够了 */}
@@ -1519,7 +1519,7 @@ export default function NodePage() {
             {/* 按机器名 / IP 实时过滤(不持久化) */}
             <Input
               size="sm"
-              aria-label="搜索转发机"
+              aria-label="搜索中转机器"
               placeholder="搜索机器名 / IP"
               className="w-48"
               value={search}
@@ -1921,8 +1921,8 @@ export default function NodePage() {
               {(!isEdit || editTab === 'basic') && (
               <div className="space-y-4">
                 <Input
-                  label="转发机名称"
-                  placeholder="请输入转发机名称"
+                  label="中转机器名称"
+                  placeholder="请输入中转机器名称"
                   value={form.name}
                   onChange={(e) => setForm(prev => ({ ...prev, name: e.target.value }))}
                   isInvalid={!!errors.name}
@@ -2519,7 +2519,7 @@ export default function NodePage() {
         >
           <ModalContent>
             <ModalHeader className="flex flex-col gap-1">
-              <span>转发机页显示设置</span>
+              <span>中转机器页显示设置</span>
               <span className="text-sm font-normal text-default-500">
                 这里只影响「转发机」页的卡片;「监控」页的开关在监控页里,两边互不影响
               </span>
