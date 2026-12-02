@@ -2166,23 +2166,21 @@ export default function NodePage() {
                         .filter((r): r is (typeof REGIONS)[number] => !!r && (cntOf.get(r.code) || 0) > 0);
                       const usedCodes = new Set(used.map(r => r.code));
                       const rest = REGIONS.filter(r => !usedCodes.has(r.code));
-                      const item = (r: (typeof REGIONS)[number], cnt?: number) => (
+                      // 次数只用来排序,不渲染出来(用户要求下拉里只看得到国旗 + 中文名)
+                      const item = (r: (typeof REGIONS)[number]) => (
                         <AutocompleteItem
                           key={r.code}
                           textValue={`${r.code} ${r.name} ${r.py}`}
                           startContent={<RegionFlag code={r.code} className="mr-0.5" />}
                         >
-                          <span className="flex items-center gap-1.5">
-                            {r.name}
-                            {cnt ? <span className="text-[10px] text-default-400">· {cnt}</span> : null}
-                          </span>
+                          {r.name}
                         </AutocompleteItem>
                       );
                       return (
                         <>
                           {used.length > 0 && (
                             <AutocompleteSection title="常用">
-                              {used.map(r => item(r, cntOf.get(r.code)))}
+                              {used.map(r => item(r))}
                             </AutocompleteSection>
                           )}
                           <AutocompleteSection title="全部">
