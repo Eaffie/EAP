@@ -24,7 +24,7 @@ import AdminLayout from "@/layouts/admin";
 import H5Layout from "@/layouts/h5";
 import H5SimpleLayout from "@/layouts/h5-simple";
 
-import { isLoggedIn, isAdmin } from "@/utils/auth";
+import { isLoggedIn, isAdmin, getCurrentUserRoleId } from "@/utils/auth";
 import { siteConfig } from "@/config/site";
 import Network from "@/api/network";
 
@@ -105,6 +105,31 @@ const ProtectedRoute = ({ children, useSimpleLayout = false, skipLayout = false 
   return <Layout>{children}</Layout>;
 };
 
+
+/**
+ * 仅管理员可见的页面(监控中心 / DNS / 仪表板)。
+ *
+ * 以前这里是 `isAdmin() ? <Page/> : <Navigate to="/my-sub"/>` —— 不是管理员就默默跳去
+ * 「我的订阅」,用户只会看到「点了没反应、莫名其妙跑到别的页面」,完全不知道是被权限挡了。
+ * 现在直接说明白:当前账号是什么角色、这个页面谁能进。
+ */
+const AdminOnlyPage = ({ title, children }: { title: string; children: React.ReactNode }) => {
+  const roleId = getCurrentUserRoleId();
+  if (isAdmin()) return <>{children}</>;
+  return (
+    <div className="flex flex-col items-center justify-center min-h-[60vh] gap-3 px-6 text-center">
+      <div className="text-3xl">🔒</div>
+      <div className="text-lg font-semibold">{title}仅管理员可用</div>
+      <div className="text-sm text-default-500 leading-relaxed">
+        当前账号是 <b>{roleId === 1 ? "普通用户" : `角色 ${roleId ?? "未知"}`}</b>,
+        没有访问这个页面的权限。
+        <br />
+        需要的话请用管理员账号登录。
+      </div>
+      <a className="text-sm text-primary underline" href="/my-sub">去「我的订阅」</a>
+    </div>
+  );
+};
 
 // 登录页面路由组件 - 已登录则重定向到dashboard
 const LoginRoute = () => {
@@ -225,7 +250,7 @@ function App() {
         element={
           <ProtectedRoute>
             {/* 仪表板是账号级口径,车友一切按线路算 → 直接送他去「我的订阅」 */}
-            {isAdmin() ? <DashboardPage /> : <Navigate to="/my-sub" replace />}
+            <AdminOnlyPage title="仪表板"><DashboardPage /></AdminOnlyPage>
           </ProtectedRoute>
         }
       />
@@ -324,7 +349,7 @@ function App() {
         path="/dns"
         element={
           <ProtectedRoute>
-            {isAdmin() ? <DnsPage /> : <Navigate to="/my-sub" replace />}
+            <AdminOnlyPage title="DNS 解析"><DnsPage /></AdminOnlyPage>
           </ProtectedRoute>
         }
       />
@@ -336,7 +361,7 @@ function App() {
         path="/monitor"
         element={
           <ProtectedRoute>
-            {isAdmin() ? <MonitorPage /> : <Navigate to="/my-sub" replace />}
+            <AdminOnlyPage title="监控中心"><MonitorPage /></AdminOnlyPage>
           </ProtectedRoute>
         }
       />

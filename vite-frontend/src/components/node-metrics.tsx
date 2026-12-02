@@ -525,6 +525,9 @@ export type MonitorNode = {
   mem?: number | null;
   rxRate?: number | null;
   txRate?: number | null;
+  /** 瞬时速度(最近一次上报窗口);拿不到就退回 rxRate/txRate */
+  rxNow?: number | null;
+  txNow?: number | null;
   os?: string | null;
   cores?: number | null;
   load1?: number | null;
@@ -612,7 +615,7 @@ function HistoryDots({
   const shown = points.slice(-count);
   return (
     // justify-start:圆点紧跟在延迟数字后面(原来是 justify-end,被推到最右边、看起来像丢包的)
-    <div className="flex min-w-0 flex-1 items-center justify-start overflow-hidden" style={{ gap }}>
+    <div className="flex shrink-0 items-center justify-start overflow-hidden" style={{ gap }}>
       {shown.map((p, i) => (
         <span
           key={i}
@@ -770,19 +773,20 @@ export function NodeStats({
       )}
 
       {anyBlock && (
-        <div className={`grid gap-2 text-center ${showSpeed && showTotal ? "grid-cols-2" : "grid-cols-1"}`}>
+        // 两行瘦身版:一行网速、一行累计;标签和数字同行,不再各占一个小方块(原来要 6 行)
+        <div className="space-y-0.5 text-[11px] tabular-nums">
           {showSpeed && (
-            <div className="min-w-0 rounded-lg bg-default-100 px-1 py-1">
-              <div className="text-[10px] text-default-500">网速</div>
-              <div className="whitespace-nowrap font-mono text-[11px] tabular-nums">↓ {fmtBytes(m.rxRate)}/s</div>
-              <div className="whitespace-nowrap font-mono text-[11px] tabular-nums">↑ {fmtBytes(m.txRate)}/s</div>
+            <div className="flex items-center gap-2 whitespace-nowrap font-mono">
+              <span className="shrink-0 font-sans text-[10px] text-default-500">网速</span>
+              <span className="text-primary">↓ {fmtBytes(num(m.rxNow) ?? m.rxRate)}/s</span>
+              <span className="text-secondary">↑ {fmtBytes(num(m.txNow) ?? m.txRate)}/s</span>
             </div>
           )}
           {showTotal && (
-            <div className="min-w-0 rounded-lg bg-default-100 px-1 py-1">
-              <div className="text-[10px] text-default-500">累计</div>
-              <div className="whitespace-nowrap font-mono text-[11px] tabular-nums">↑ {fmtBytes(m.cycleTx)}</div>
-              <div className="whitespace-nowrap font-mono text-[11px] tabular-nums">↓ {fmtBytes(m.cycleRx)}</div>
+            <div className="flex items-center gap-2 whitespace-nowrap font-mono">
+              <span className="shrink-0 font-sans text-[10px] text-default-500">累计</span>
+              <span className="text-primary">↑ {fmtBytes(m.cycleTx)}</span>
+              <span className="text-secondary">↓ {fmtBytes(m.cycleRx)}</span>
             </div>
           )}
         </div>
@@ -798,9 +802,7 @@ export function NodeStats({
             <div className="whitespace-nowrap text-[10px] text-default-400">延迟:等待数据</div>
           ) : (
             <>
-              {mode === "monitor" && <div className="text-[10px] text-default-500">延迟</div>}
               {probes.map((pb) => {
-                // 历史不够(刚上线的机器)就至少拿最新的一个点画一个点
                 const pts: ProbePoint[] = (hist[String(pb.targetId)] || []).length > 0
                   ? hist[String(pb.targetId)]
                   : [{ avg: pb.avg, loss: pb.loss ?? 0 }];
