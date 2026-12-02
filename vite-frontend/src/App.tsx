@@ -163,9 +163,9 @@ const loadStatusPath = (): Promise<string> => {
 /**
  * 状态页路由:参数和后台配置一致才渲染 StatusPage,不一致就悄悄回登录页 ——
  * 不提示 404,免得别人拿路径瞎试还能看出哪个存在。
- * fixedDefault=true 是老的 /status:配置成别的路径时自动跳到新路径(旧链接不失效)。
+ * 只认当前配置的那一个路径;/status 别名已移除 —— 配置成别的后缀后,/status 不再可用(回登录页)。
  */
-const StatusRoute = ({ fixedDefault = false }: { fixedDefault?: boolean }) => {
+const StatusRoute = () => {
   const { statusPath } = useParams<{ statusPath: string }>();
   // 有缓存就直接用,避免先闪一下登录页再跳回来
   const [configured, setConfigured] = useState<string | null>(cachedStatusPath);
@@ -181,11 +181,6 @@ const StatusRoute = ({ fixedDefault = false }: { fixedDefault?: boolean }) => {
     return <div className="min-h-screen bg-white dark:bg-black" />;
   }
 
-  if (fixedDefault) {
-    return configured === DEFAULT_STATUS_PATH
-      ? <StatusPage />
-      : <Navigate to={"/" + configured} replace />;
-  }
   return statusPath === configured ? <StatusPage /> : <Navigate to="/" replace />;
 };
 
@@ -347,7 +342,6 @@ function App() {
       />
       {/* 公开状态页:不登录也能看,面板里没打开时只显示「未开启」。
           路径可自定义(status_path);/status 是默认值,也永远兼容(配置成别的路径时自动跳过去) */}
-      <Route path="/status" element={<StatusRoute fixedDefault />} />
       {/* 自定义状态页路径。动态路由必须放最后,不能挡在静态路由前面 */}
       <Route path="/:statusPath" element={<StatusRoute />} />
       {/* 多层深路径(如 /a/b)也不会白屏:统一回登录页 */}
