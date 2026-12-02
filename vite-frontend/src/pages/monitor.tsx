@@ -200,6 +200,7 @@ const SHOW_ITEMS: { key: string; label: string; hint: string }[] = [
   { key: "show_total", label: "累计", hint: "本周期 ↑ / ↓ 累计流量那一格" },
   { key: "show_probe_delay", label: "三网延迟", hint: "延迟数值和 16 个历史小圆点" },
   { key: "show_probe_loss", label: "三网丢包", hint: "每个目标的丢包百分比" },
+  { key: "show_line", label: "三网线路", hint: "卡片底部一行:电信 / 联通 / 移动的回程档次(CN2、9929、CMIN2…)" },
   { key: "show_uptime", label: "运行时长", hint: "卡片副行的「运行 X 天」" },
   { key: "show_load", label: "系统负载", hint: "CPU 行小字里的 1 分钟负载(关掉只留「N 核」)" },
 ];

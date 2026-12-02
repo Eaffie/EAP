@@ -43,6 +43,9 @@ export const disableNodeIpv6 = (nodeId: number) => Network.post("/node/disable-i
 export const getNodeMetrics = (nodeId: number, range: string) => Network.post("/monitor/metrics", { nodeId, range });
 export const getNodeProbes = (nodeId: number, range: string, scope?: "monitor" | "card") =>
   Network.post("/monitor/probes", scope ? { nodeId, range, scope } : { nodeId, range });
+/** 三网线路类型检测历史(每 12 小时一条):曲线弹窗里看「线路有没有变过」 */
+export const getNodeLines = (nodeId: number, range: string) =>
+  Network.post("/monitor/lines", { nodeId, range });
 export const getMonitorOverview = () => Network.post("/monitor/overview");
 export const getMonitorSettings = () => Network.post("/monitor/settings/get");
 export const saveMonitorSettings = (data: any) => Network.post("/monitor/settings/save", data);

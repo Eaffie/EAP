@@ -476,9 +476,20 @@ public class WebSocketServer extends TextWebSocketHandler {
 
                 // 如果是节点类型，转发消息给其他会话
                 if (Objects.equals(type, "1")) {
+                    // 三网线路检测的异步结果:不是系统信息,不能当 info 广播给浏览器
+                    // (前端收到 type=info 会当成系统信息算网速,把 LineDetectResult 播过去会污染卡片)
+                    boolean lineDetectResult = false;
                     // 顺手记下 sing-box 运行状态(节点在系统信息里带上来的)
                     try {
                         JSONObject info = JSON.parseObject(decryptedPayload);
+                        if (info != null && "LineDetectResult".equals(info.getString("type"))) {
+                            lineDetectResult = true;
+                            try {
+                                com.admin.monitor.LineDetectService.onReport(Long.valueOf(id), info.getJSONObject("data"));
+                            } catch (Exception e) {
+                                log.info("保存三网线路检测结果失败: {}", e.getMessage());
+                            }
+                        }
                         if (info != null && info.containsKey("singbox_installed")) {
                             singboxInstalled.put(Long.valueOf(id), info.getBooleanValue("singbox_installed"));
                         }
@@ -511,11 +522,14 @@ public class WebSocketServer extends TextWebSocketHandler {
                     jsonObject.put("type", "info");
                     jsonObject.put("data", decryptedPayload);
                     String broadcastMessage = jsonObject.toJSONString();
-                    
-                    // 异步处理广播消息，避免阻塞当前线程
-                    for (WebSocketSession targetSession : activeSessions) {
-                        if (targetSession != null && targetSession.isOpen() && !targetSession.equals(session)) {
-                            sendToUser(targetSession, broadcastMessage, null);
+
+                    // 异步处理广播消息，避免阻塞当前线程。
+                    // 线路检测结果不广播:它只是给我们自己存库/判档用的,浏览器端没有对应处理。
+                    if (!lineDetectResult) {
+                        for (WebSocketSession targetSession : activeSessions) {
+                            if (targetSession != null && targetSession.isOpen() && !targetSession.equals(session)) {
+                                sendToUser(targetSession, broadcastMessage, null);
+                            }
                         }
                     }
                 }

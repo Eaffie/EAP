@@ -61,6 +61,13 @@ public class MonitorSchema implements ApplicationRunner {
             "CREATE TABLE IF NOT EXISTS `region_usage` (" +
                     "`region` VARCHAR(16) NOT NULL, `cnt` INT NOT NULL DEFAULT 0, `updated_time` BIGINT NOT NULL DEFAULT 0," +
                     "PRIMARY KEY (`region`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='地区被选的次数(下拉排序用)'",
+            // 三网线路类型检测历史:每次检测都插一行(不管有没有变),曲线弹窗里用来判断「线路哪天变过」。
+            // 12 小时一条,一台一年 730 行;保留 1 年,超期由 LineDetectService.purgeHistory 清理。
+            // 检测失败也插一行(三列都 NULL),这样能看出「那天没测成」。
+            "CREATE TABLE IF NOT EXISTS `node_line_history` (" +
+                    "`node_id` INT NOT NULL, `ts` BIGINT NOT NULL, `line_ct` VARCHAR(8) NULL," +
+                    "`line_cu` VARCHAR(8) NULL, `line_cm` VARCHAR(8) NULL," +
+                    "PRIMARY KEY (`node_id`, `ts`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='三网线路类型检测历史'",
     };
 
     /**

@@ -103,9 +103,30 @@ public class MonitorController {
                 "points", rows));
     }
 
+    /**
+     * 三网线路类型检测历史(每 12 小时一条),给曲线弹窗的「线路类型」块用。
+     * range 和曲线弹窗同一个口径(1h / 24h / 7d / 30d):30d 以内按时间升序全给,
+     * 前端自己找变化点。检测失败的行三列都是 null,照样返回 —— 让车主看得出「那天没测成」。
+     */
+    @RequireRole
+    @PostMapping("/lines")
+    public R lines(@RequestBody Map<String, Object> params) {
+        Object idObj = params.get("nodeId");
+        if (idObj == null) {
+            return R.err("缺少 nodeId");
+        }
+        long nodeId = Long.parseLong(idObj.toString());
+        String range = String.valueOf(params.getOrDefault("range", "24h"));
+        Window w = Window.of(range);
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT ts, line_ct ct, line_cu cu, line_cm cm FROM node_line_history " +
+                        "WHERE node_id = ? AND ts >= ? ORDER BY ts",
+                nodeId, System.currentTimeMillis() - w.spanMs);
+        return R.ok(Map.of("range", w.range, "points", rows));
+    }
+
     @Resource
-    private MonitorSettings settings;
-    @Resource
+    private MonitorSettings settings;    @Resource
     private AlertService alertService;
     @Resource
     private OverviewService overviewService;

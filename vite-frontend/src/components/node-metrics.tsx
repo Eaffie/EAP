@@ -276,6 +276,56 @@ export const levelColor = (level: number): string =>
 /** 只有真的没数据才用中性灰;有数据一律按档位上色 */
 const NEUTRAL_DOT = "#9ca3af";
 
+// ==================== 三网线路类型 ====================
+
+/**
+ * 线路档次 → 显示文字 / AS / 颜色。
+ * 值来自后端 LineDetectService:cn2/ctg/163、9929/cug/4837、cmin2/cmi/9808、red(直连)、err(测失败)。
+ * 这里和卡片、曲线弹窗共用同一份映射,改一处两边都变。
+ */
+export const LINE_TEXT: Record<string, string> = {
+  cn2: "CN2", ctg: "CTG", "163": "163",
+  "9929": "9929", cug: "CUG", "4837": "4837",
+  cmin2: "CMIN2", cmi: "CMI", "9808": "9808",
+  red: "直连",
+};
+
+export const LINE_AS: Record<string, string> = {
+  cn2: "AS4809", ctg: "AS23764", "163": "AS4134",
+  "9929": "AS9929", cug: "AS10099", "4837": "AS4837",
+  cmin2: "AS58807", cmi: "AS58453", "9808": "AS9808",
+};
+
+/** 四档配色:绿 / 蓝 / 橙 / 红 */
+export const LINE_TIER_COLOR: Record<string, string> = {
+  cn2: "#22c55e", ctg: "#3b82f6", "163": "#f97316",
+  "9929": "#22c55e", cug: "#3b82f6", "4837": "#f97316",
+  cmin2: "#22c55e", cmi: "#3b82f6", "9808": "#f97316",
+  red: "#ef4444",
+};
+
+export const LINE_NEUTRAL = "#9ca3af";
+
+/** 没测过 / 测失败 / 认不出的值:显示「?」,灰 */
+export const lineText = (v?: string | null): string => {
+  if (!v || v === "err") return "?";
+  return LINE_TEXT[v] || "?";
+};
+
+export const lineColor = (v?: string | null): string => {
+  if (!v || v === "err") return LINE_NEUTRAL;
+  return LINE_TIER_COLOR[v] || LINE_NEUTRAL;
+};
+
+/** 检测时间(毫秒)→「2026-12-02 10:30」;没有就空串 */
+export const fmtCheckedAt = (ms?: number | null): string => {
+  if (!ms || !isFinite(ms)) return "";
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+
 /** 丢包(不分地区):0% 深绿 / 0-1% 绿 / 1-3% 黄 / 3-8% 橙 / >8% 红 */
 export const lossColor = (loss: number | null | undefined): string => {
   const v = loss == null || !isFinite(loss) ? 0 : loss;
@@ -446,6 +496,14 @@ export type MonitorNode = {
   probes?: MonitorProbe[];
   probeHistory?: Record<string, ProbePoint[]>;
   probeSupported?: boolean;
+  /** 三网线路类型:cn2/ctg/163、9929/cug/4837、cmin2/cmi/9808、red、err;null = 没测过 */
+  lineCt?: string | null;
+  lineCu?: string | null;
+  lineCm?: string | null;
+  /** 上次检测时间(毫秒) */
+  lineChecked?: number | null;
+  /** 节点端是否支持 LineDetect(1.4.1+);false = 显示「需升级节点端」 */
+  lineSupported?: boolean;
   region?: string | null;
   /** 公网 IPv6(和 IPv4 同一行显示) */
   serverIpv6?: string | null;
@@ -537,6 +595,56 @@ const dotColor = (avg: number | null, region?: string | null): string => {
 };
 
 /**
+ * 三网线路类型一行:电信 / 联通 / 移动 三个代号并排,字号 10px,绝不换行。
+ * - 节点端 < 1.4.1 → 「线路:需升级节点端」
+ * - 三列都还没有值 → 「线路:未测」
+ * - 单个运营商测失败(err) / 还没值 → 那个显示「?」,其它照常
+ * hover 显示「电信 CN2 (AS4809) · 联通 9929 (AS9929) · 移动 CMIN2 (AS58807) · 2026-12-02 10:30 检测」
+ */
+function LineRow({ m }: { m: MonitorNode }) {
+  if (m.lineSupported === false) {
+    return <div className="whitespace-nowrap text-[10px] leading-none text-default-400">线路:需升级节点端</div>;
+  }
+  const ct = m.lineCt || null;
+  const cu = m.lineCu || null;
+  const cm = m.lineCm || null;
+  if (!ct && !cu && !cm) {
+    return <div className="whitespace-nowrap text-[10px] leading-none text-default-400">线路:未测</div>;
+  }
+
+  const items: { label: string; v: string | null }[] = [
+    { label: "电信", v: ct },
+    { label: "联通", v: cu },
+    { label: "移动", v: cm },
+  ];
+  const at = fmtCheckedAt(m.lineChecked);
+  const hover = items
+    .map((it) => {
+      if (!it.v) return `${it.label} ?`;
+      if (it.v === "err") return `${it.label} 测失败`;
+      const as = LINE_AS[it.v];
+      return `${it.label} ${lineText(it.v)}${as ? ` (${as})` : ""}`;
+    })
+    .join(" · ") + (at ? ` · ${at} 检测` : "");
+
+  return (
+    <div
+      className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-[10px] leading-none"
+      title={hover}
+    >
+      {items.map((it) => (
+        <span key={it.label} className="inline-flex shrink-0 items-center gap-1">
+          <span className="text-default-500">{it.label}</span>
+          <span className="font-medium" style={{ color: lineColor(it.v) }}>
+            {it.v === "err" ? "?" : lineText(it.v)}
+          </span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/**
  * 监控数据区:指标条 + 网速/累计两格 + 三网一行。
  * m 为 null = 没拉到监控数据 → 整个区域不渲染(卡片上没有这一块,也不会报错)。
  * mode=card    转发机卡片:三网每行 圆点+运营商+延迟+【10 个历史小圆点】+丢包
@@ -578,6 +686,9 @@ export function NodeStats({
   const showDelay = isShown(settings, p + "probe_delay");
   const showLoss = isShown(settings, p + "probe_loss");
   const showLoad = isShown(settings, p + "load");
+  // 三网线路类型:转发机页 card_line / 监控页 show_line,默认开。
+  // 公开状态页(mode=status)不显示 —— 这行只给车主自己看。
+  const showLine = mode !== "status" && isShown(settings, p + "line");
 
   // 两列布局,小字必须短:CPU「N核 · 1 5 15 分钟负载」(空格分隔,省宽度),内存/硬盘「已用/总量G」,流量带重置日
   const cpuDetail = cores != null
@@ -695,6 +806,9 @@ export function NodeStats({
           )}
         </div>
       )}
+
+      {/* 三网线路类型:卡片最底部一行,10px,绝不换行 */}
+      {showLine && <LineRow m={m} />}
     </div>
   );
 }

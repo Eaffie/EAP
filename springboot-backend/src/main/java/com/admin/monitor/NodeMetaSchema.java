@@ -36,6 +36,13 @@ public class NodeMetaSchema implements ApplicationRunner {
             {"traffic_mode", "VARCHAR(8) NOT NULL DEFAULT 'both' COMMENT 'both/out/max'"},
             {"public_show", "TINYINT NOT NULL DEFAULT 1 COMMENT '是否在公开状态页显示'"},
             {"public_name", "VARCHAR(64) NULL COMMENT '状态页显示名,空=用转发机名'"},
+            // 三网线路类型检测(见 LineDetectService):家宽/机房回程经过哪些运营商 AS。
+            // 值:cn2/ctg/163、9929/cug/4837、cmin2/cmi/9808、red(直连)、err(测失败);NULL = 还没测过。
+            // line_checked 单独记时间(毫秒),不和 node.updated_time 混:避免频繁重测,也方便 hover 显示。
+            {"line_ct", "VARCHAR(8) NULL COMMENT '电信线路:cn2/ctg/163/red/err,NULL=未测'"},
+            {"line_cu", "VARCHAR(8) NULL COMMENT '联通线路:9929/cug/4837/red/err,NULL=未测'"},
+            {"line_cm", "VARCHAR(8) NULL COMMENT '移动线路:cmin2/cmi/9808/red/err,NULL=未测'"},
+            {"line_checked", "BIGINT NULL COMMENT '三网线路上次检测时间(毫秒)'"},
     };
 
     @Resource

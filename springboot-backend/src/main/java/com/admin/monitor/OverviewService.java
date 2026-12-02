@@ -61,6 +61,8 @@ public class OverviewService {
             since.put(((Number) n.get("id")).longValue(), NodeUsage.cycleStart(((Number) n.get("resetDay")).intValue()));
         }
         Map<Long, long[]> used = nodeUsage.usageSince(since);
+        // 三网线路类型:单独一条查询 + 内部 try/catch,列没加出来时只是四列为 null,不影响总览
+        Map<Long, Map<String, Object>> lines = LineDetectService.loadLineInfo(jdbc);
 
         List<Map<String, Object>> out = new java.util.ArrayList<>();
         for (Map<String, Object> n : nodes) {
@@ -98,6 +100,14 @@ public class OverviewService {
             o.put("uptime", l == null ? null : zeroToNull(l.get("uptime")));
             // 状态页也要画延迟色块和「节点需升级」提示:给版本支持标记,但不给版本号本身
             o.put("probeSupported", ProbeService.supports(n.get("version") == null ? null : n.get("version").toString()));
+            // 三网线路类型:null = 还没测过(前端显示「线路:未测」);
+            // lineSupported=false = 节点端 < 1.4.1,显示「线路:需升级节点端」
+            Map<String, Object> line = lines.get(id);
+            o.put("lineCt", line == null ? null : line.get("line_ct"));
+            o.put("lineCu", line == null ? null : line.get("line_cu"));
+            o.put("lineCm", line == null ? null : line.get("line_cm"));
+            o.put("lineChecked", line == null ? null : line.get("line_checked"));
+            o.put("lineSupported", LineDetectService.supports(n.get("version") == null ? null : n.get("version").toString()));
             o.put("probeHistory", probeHistory.getOrDefault(id, Map.of()));
             long[] u = used.getOrDefault(id, new long[]{0, 0});
             o.put("cycleRx", u[0]);

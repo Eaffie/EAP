@@ -109,12 +109,12 @@ func main() {
 	// 加载配置文件
 	config, err := LoadConfig("config.json")
 	if err != nil {
-		fmt.Println("❌ 配置加载失败: %v\n", err)
+		fmt.Printf("❌ 配置加载失败: %v\n", err)
 		fmt.Println("请确保当前目录存在 config.json 文件")
 		os.Exit(1)
 	}
 
-	fmt.Println("✅ 配置加载成功 - addr: %s", config.Addr)
+	fmt.Printf("✅ 配置加载成功 - addr: %s\n", config.Addr)
 
 	log := xlogger.NewLogger()
 	logger.SetDefault(log)
@@ -125,7 +125,9 @@ func main() {
 	//        以后改节点端只要面板点「升级」,节点自己下载 3 秒后重启。
 	// 1.4.0:系统信息里新增 os/cores/load1-15/memUsed/memTotal/diskUsed/diskTotal/tcpCount/udpCount,
 	//        给面板「监控」总览卡片用。只加字段不改老字段,1.3.0 的节点上报里没有这些,面板按 0 处理。
-	const agentVersion = "1.4.0"
+	// 1.4.1:新增 LineDetect(三网线路类型检测):对电信/联通/移动三个固定目标做 UDP traceroute,
+	//        只回传每跳 IP,AS 判定在面板做。异步回结果,不占命令通道。
+	const agentVersion = "1.4.1"
 	wsReporter := socket.StartWebSocketReporterWithConfig(config.Addr, config.Secret, config.Http, config.Tls, config.Socks, agentVersion)
 	defer wsReporter.Stop()
 	service.SetHTTPReportURL(config.Addr, config.Secret)

@@ -6,7 +6,8 @@ import {
   ResponsiveContainer, AreaChart, Area, BarChart, Bar,
   XAxis, YAxis, CartesianGrid, Tooltip, Legend, LineChart, Line,
 } from "recharts";
-import { getNodeMetrics, getNodeProbes } from "@/api";
+import { getNodeMetrics, getNodeProbes, getNodeLines } from "@/api";
+import { lineText, lineColor, fmtCheckedAt } from "@/components/node-metrics";
 
 // 转发机历史曲线(面板每分钟存一条,7 天后汇总成每小时一条)
 type Range = "1h" | "24h" | "7d" | "30d";
@@ -58,6 +59,9 @@ export default function NodeMonitorModal({ node, scope, onClose }: { node: any |
   const [error, setError] = useState("");
   const [probe, setProbe] = useState<any>(null);
   const [step, setStep] = useState(60);
+  // 三网线路类型检测历史(每 12 小时一条);[] = 这段时间没有记录,null = 还没拉到
+  const [lineHistory, setLineHistory] = useState<any[] | null>(null);
+  const [lineFailed, setLineFailed] = useState(false);
 
   useEffect(() => {
     if (!node) return;
@@ -79,6 +83,23 @@ export default function NodeMonitorModal({ node, scope, onClose }: { node: any |
     getNodeProbes(node.id, range, scope)
       .then((res: any) => alive && res.code === 0 && setProbe(res.data))
       .catch(() => {});
+    setLineHistory(null);
+    setLineFailed(false);
+    getNodeLines(node.id, range)
+      .then((res: any) => {
+        if (!alive) return;
+        if (res.code === 0) {
+          setLineHistory((res.data?.points || []).map((p: any) => ({ ...p, ts: Number(p.ts) })));
+        } else {
+          setLineFailed(true);
+          setLineHistory([]);
+        }
+      })
+      .catch(() => {
+        if (!alive) return;
+        setLineFailed(true);
+        setLineHistory([]);
+      });
     return () => { alive = false; };
   }, [node?.id, range, scope]);
 
@@ -102,6 +123,31 @@ export default function NodeMonitorModal({ node, scope, onClose }: { node: any |
     return [...m.values()].sort((a, b) => a.ts - b.ts);
   })();
   const LINE_COLORS = [C.primary, C.secondary, C.success, C.warning, "#ec4899", "#14b8a6", "#f97316", "#a3e635"];
+  // 丢包图 Y 轴上界:至少 10,避免全是 0 时图被压成一条扁线
+  const lossMax = Math.max(10, ...probeRows.flatMap((r) => probeTargets.map((t) => Number(r["l" + t.id]) || 0)));
+  const lossDomain: [number, number] = [0, Math.ceil(lossMax / 10) * 10];
+
+  // 线路类型:第一条 + 之后每个「和上一条不一样」的记录(只列变化,方便一眼看出哪天变的)
+  const lineRecords: any[] = lineHistory || [];
+  const lineRows: { rec: any; changed: Set<string> }[] = [];
+  if (lineRecords.length > 0) {
+    lineRows.push({ rec: lineRecords[0], changed: new Set<string>() });
+    for (let i = 1; i < lineRecords.length; i++) {
+      const prev = lineRecords[i - 1];
+      const cur = lineRecords[i];
+      const changed = new Set<string>();
+      for (const k of ["ct", "cu", "cm"]) {
+        if ((prev[k] || null) !== (cur[k] || null)) changed.add(k);
+      }
+      if (changed.size > 0) lineRows.push({ rec: cur, changed });
+    }
+  }
+  const recentLineRows = lineRows.slice(-30);
+  const fmtLineTime = (ts: number) => {
+    const d = new Date(ts);
+    const p = (n: number) => String(n).padStart(2, "0");
+    return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  };
   const totalRx = points.reduce((s, p) => s + (p.rx || 0), 0);
   const totalTx = points.reduce((s, p) => s + (p.tx || 0), 0);
 
@@ -222,6 +268,93 @@ export default function NodeMonitorModal({ node, scope, onClose }: { node: any |
                       ))}
                     </LineChart>
                   </ResponsiveContainer>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 丢包率单独一张图:和延迟图同一套颜色、同一个目标顺序 —— 两张图对得上 */}
+          {!loading && probe && probe.supported && probeTargets.length > 0 && probeRows.length > 0 && (
+            <div className="mt-3">
+              <ChartBox title="丢包率 (%)">
+                <LineChart data={probeRows}>
+                  <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.15} />
+                  <XAxis dataKey="t" tick={AXIS} minTickGap={40} />
+                  <YAxis tick={AXIS} width={40} domain={lossDomain} />
+                  <Tooltip contentStyle={tip}
+                    formatter={(v: any) => (v == null ? "—" : `${Number(v).toFixed(1)}%`)} />
+                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                  {probeTargets.map((t: any, i: number) => (
+                    <Line key={t.id} type="monotone" dataKey={"l" + t.id} name={t.name}
+                      stroke={LINE_COLORS[i % LINE_COLORS.length]} dot={false} connectNulls={false} isAnimationActive={false} />
+                  ))}
+                </LineChart>
+              </ChartBox>
+            </div>
+          )}
+
+          {/* 线路类型检测历史:每 12 小时一条,只列第一条 + 发生变化的记录 */}
+          {!loading && lineHistory !== null && (
+            <div className="rounded-xl border border-divider bg-content1/60 p-3 mt-3">
+              <div className="text-xs font-medium text-default-600 mb-2">线路类型 · 每 12 小时检测一次</div>
+              {lineFailed ? (
+                <div className="text-xs text-danger py-2">获取失败,稍后重试</div>
+              ) : lineRecords.length === 0 ? (
+                <div className="text-xs text-default-500 py-2">还没有检测记录,节点连上后会自动测一次</div>
+              ) : lineRecords.length === 1 ? (
+                // 只有一条:直接一行「电信 CN2 · 联通 9929 · 移动 CMIN2」+ 检测时间
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                  {[
+                    { label: "电信", v: lineRecords[0].ct },
+                    { label: "联通", v: lineRecords[0].cu },
+                    { label: "移动", v: lineRecords[0].cm },
+                  ].map((it) => (
+                    <span key={it.label} className="inline-flex items-center gap-1 whitespace-nowrap">
+                      <span className="text-default-500">{it.label}</span>
+                      <span className="font-medium" style={{ color: lineColor(it.v) }}>{lineText(it.v)}</span>
+                    </span>
+                  ))}
+                  <span className="text-[11px] text-default-400">{fmtCheckedAt(lineRecords[0].ts)} 检测</span>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  {recentLineRows.map(({ rec, changed }) => {
+                    const failed = !rec.ct && !rec.cu && !rec.cm;
+                    return (
+                      <div key={rec.ts} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                        <span className="w-[5.5rem] shrink-0 font-mono text-[11px] tabular-nums text-default-500">
+                          {fmtLineTime(rec.ts)}
+                        </span>
+                        {failed ? (
+                          <span className="text-default-400">检测失败(三网都没取到)</span>
+                        ) : (
+                          [
+                            { label: "电信", key: "ct", v: rec.ct },
+                            { label: "联通", key: "cu", v: rec.cu },
+                            { label: "移动", key: "cm", v: rec.cm },
+                          ].map((it) => (
+                            <span key={it.key} className="inline-flex items-center gap-1 whitespace-nowrap">
+                              {changed.has(it.key) && (
+                                <span className="text-[8px] leading-none" style={{ color: lineColor(it.v) }}>●</span>
+                              )}
+                              <span className="text-default-500">{it.label}</span>
+                              <span
+                                className={changed.has(it.key) ? "font-semibold" : "font-medium"}
+                                style={{ color: lineColor(it.v) }}
+                              >
+                                {lineText(it.v)}
+                              </span>
+                            </span>
+                          ))
+                        )}
+                      </div>
+                    );
+                  })}
+                  <div className="pt-1 text-[11px] text-default-400">
+                    共 {lineRecords.length} 次检测
+                    {recentLineRows.length === 1 ? ",线路没有变过" : `,线路变过 ${recentLineRows.length - 1} 次`}
+                    {lineRows.length > 30 ? ",只显示最近 30 条变更" : ""}
+                  </div>
                 </div>
               )}
             </div>

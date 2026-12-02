@@ -88,6 +88,11 @@ interface Node {
   socks?: number; // 0 关 1 开
   status: number; // 1: 在线, 0: 离线
   lineTotal?: number; // 这台机器的线路总数(直连 + 中转)
+  /** 三网线路类型(/node/list 也带这四个字段):cn2/ctg/163、9929/cug/4837、cmin2/cmi/9808、red、err */
+  lineCt?: string | null;
+  lineCu?: string | null;
+  lineCm?: string | null;
+  lineChecked?: number | null;
   /** 地区(手填):两位国家代码(如 de / us / hk),空 = 其他档,只影响监控配色 */
   region?: string | null;
   /** 到期 / 额度(原监控页「到期 / 额度」弹窗,现在在编辑转发机里填) */
@@ -135,7 +140,7 @@ interface NodeForm {
   publicName: string;   // '' = 用转发机名
 }
 
-/** 转发机页「显示设置」的 10 个开关(card_* 前缀,和监控页的 show_* 是两套) */
+/** 转发机页「显示设置」的 11 个开关(card_* 前缀,和监控页的 show_* 是两套) */
 const CARD_SHOW_ITEMS: { key: string; label: string; hint: string }[] = [
   { key: 'card_cpu', label: 'CPU', hint: 'CPU 百分比进度条 + 核数/负载那行小字' },
   { key: 'card_mem', label: '内存', hint: '内存占用条 + 已用 / 总量' },
@@ -145,6 +150,7 @@ const CARD_SHOW_ITEMS: { key: string; label: string; hint: string }[] = [
   { key: 'card_total', label: '累计', hint: '本周期 ↑ / ↓ 累计流量那一格' },
   { key: 'card_probe_delay', label: '三网延迟', hint: '延迟数值 + 最近 10 个历史小圆点' },
   { key: 'card_probe_loss', label: '三网丢包', hint: '每个目标的丢包百分比' },
+  { key: 'card_line', label: '三网线路', hint: '卡片底部一行:电信 / 联通 / 移动的回程档次(CN2、9929、CMIN2…)' },
   { key: 'card_uptime', label: '运行时长', hint: '卡片副行的「运行 X 天」' },
   { key: 'card_load', label: '系统负载', hint: 'CPU 行小字里的 1 / 5 / 15 分钟负载(关掉只留「N 核」)' },
 ];
@@ -1785,7 +1791,7 @@ export default function NodePage() {
                     settings={showSettings}
                   />
 
-                  {/* ③④⑤ 监控区:指标条 / 网速累计 / 三网 —— 和监控页总览同一个组件、同一套阈值。
+                  {/* ③④⑤ 监控区:指标条 / 网速累计 / 三网 / 线路类型 —— 和监控页总览同一个组件、同一套阈值。
                       /monitor/overview 没拉到(monitor 为空)整块不渲染,卡片不会空一块 */}
                   <NodeStats m={monitor} settings={showSettings} />
 

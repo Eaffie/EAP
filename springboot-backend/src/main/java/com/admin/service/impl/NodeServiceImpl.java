@@ -92,6 +92,10 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
     @Resource
     private com.admin.monitor.RegionUsage regionUsage;
 
+    /** 只用来读三网线路那四列(列没加出来时整段跳过,不影响节点列表) */
+    @Resource
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
 
     // ========== 公共接口实现 ==========
 
@@ -130,6 +134,25 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
         }
         for (Node n : nodeList) {
             n.setLineTotal(lineCount.getOrDefault(n.getId(), 0));
+        }
+        // 三网线路类型(见 LineDetectService):/node/list 也要带出来。
+        // 单独查 + 整段 try/catch:老库还没加 line_* 列时节点列表照常返回。
+        try {
+            java.util.Map<Long, java.util.Map<String, Object>> lines =
+                    com.admin.monitor.LineDetectService.loadLineInfo(jdbc);
+            for (Node n : nodeList) {
+                java.util.Map<String, Object> l = lines.get(n.getId());
+                if (l == null) {
+                    continue;
+                }
+                n.setLineCt((String) l.get("line_ct"));
+                n.setLineCu((String) l.get("line_cu"));
+                n.setLineCm((String) l.get("line_cm"));
+                Object checked = l.get("line_checked");
+                n.setLineChecked(checked == null ? null : ((Number) checked).longValue());
+            }
+        } catch (Exception e) {
+            // 只影响卡片上那行标签,不影响转发机列表
         }
         // 带上节点上报的 sing-box 运行状态,让前端能区分「节点在线」和「协议可用」
         for (Node n : nodeList) {

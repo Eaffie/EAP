@@ -371,8 +371,9 @@ func (w *WebSocketReporter) collectSystemInfo() SystemInfo {
 		Probe:             takeProbeReport(),
 		IPv6Addrs:         collectGlobalIPv6(),
 		// listen_switch:认 SwitchServiceAddr(IPv6 双栈);1.3.0 起再加三条:
-		// self_update(自更新)、self_clean(停服清空本机)、report_now(端口校验)
-		Caps: []string{"listen_switch", "self_update", "self_clean", "report_now"},
+		// self_update(自更新)、self_clean(停服清空本机)、report_now(端口校验);
+		// 1.4.1:line_detect(三网线路类型检测)
+		Caps: []string{"listen_switch", "self_update", "self_clean", "report_now", "line_detect"},
 	}
 }
 
@@ -724,6 +725,16 @@ func (w *WebSocketReporter) routeCommand(cmd CommandMessage) {
 		response.Type = "ReportNowResponse"
 		response.Data = report
 
+	// 三网线路类型检测:立刻回「已开始」,结果稍后作为 LineDetectResult 单发(见 line_detect.go)。
+	// 不能在这里同步跑:一次 traceroute 最多 80 秒,会把串行的命令通道堵死。
+	case "LineDetect":
+		var started map[string]interface{}
+		started, err = w.handleLineDetect(cmd.RequestId)
+		response.Type = "LineDetectResponse"
+		if started != nil {
+			response.Data = started
+		}
+
 	default:
 		err = fmt.Errorf("未知命令类型: %s", cmd.Type)
 		response.Type = "UnknownCommandResponse"
@@ -731,9 +742,11 @@ func (w *WebSocketReporter) routeCommand(cmd CommandMessage) {
 
 	// 只读命令不改 gost 配置,不必重写 gost.json
 	// (SetPanelAddr 改的是 config.json 里的面板地址,和 gost.json 无关;
-	//  UpdateSelf/SelfClean 一个是换程序、一个是删目录,ReportNow 纯读 —— 都不能再写 gost.json)
+	//  UpdateSelf/SelfClean 一个是换程序、一个是删目录,ReportNow 纯读,
+	//  LineDetect 也只是抓包 —— 都不能再写 gost.json)
 	readOnly := cmd.Type == "TcpPing" || cmd.Type == "SetProbes" || cmd.Type == "SetPanelAddr" ||
-		cmd.Type == "UpdateSelf" || cmd.Type == "SelfClean" || cmd.Type == "ReportNow"
+		cmd.Type == "UpdateSelf" || cmd.Type == "SelfClean" || cmd.Type == "ReportNow" ||
+		cmd.Type == "LineDetect"
 
 	// 发送响应
 	if err != nil {
