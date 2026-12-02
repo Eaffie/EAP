@@ -71,9 +71,9 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
     @Resource
     private TunnelMapper tunnelMapper;
 
-    /** 只为卡片上的「线路总数」数一下行数 */
+    /** 卡片上的「线路总数」:数这台机器上的 inbound 行数(直连一条入站、中转一个落地一条入站) */
     @Resource
-    private com.admin.mapper.InboundLineMapper inboundLineMapper;
+    private com.admin.mapper.InboundMapper inboundMapper;
 
     
     // @Lazy 打破循环:NodeServiceImpl → NodePurgeService → ForwardServiceImpl → UserTunnelServiceImpl → NodeService
@@ -124,13 +124,18 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
     public R getAllNodes() {
         List<Node> nodeList = this.list();
         hideNodeSecrets(nodeList);
-        // 线路总数(直连 + 中转):卡片上一个数字就够,一次查全表在内存里数(node 和 line 都是几十行)
+        // 线路总数(直连 + 中转)。
+        // 【口径】以前数的是 inbound_line 行数 —— 那是「车友 × 线路」的分配记录,不是线路本身:
+        //   · 两个车友共用一条落地 → 算成 2 条(实际 1 条)
+        //   · 落地被删了但分配记录还在(僵尸行) → 也算进去(实际 0 条)
+        // 实测 US-ZZUS 显示 17,实际只有 13 条(3 条僵尸 + 1 条重复计算)。
+        // 正确口径 = 这台机器上的 inbound 行数:直连是一条入站,中转是一个落地一条入站。
         java.util.Map<Long, Integer> lineCount = new java.util.HashMap<>();
-        for (com.admin.entity.InboundLine line : inboundLineMapper.selectList(null)) {
-            if (line.getNodeId() == null) {
+        for (com.admin.entity.Inbound ib : inboundMapper.selectList(null)) {
+            if (ib.getNodeId() == null) {
                 continue;
             }
-            lineCount.merge(line.getNodeId(), 1, Integer::sum);
+            lineCount.merge(ib.getNodeId(), 1, Integer::sum);
         }
         for (Node n : nodeList) {
             n.setLineTotal(lineCount.getOrDefault(n.getId(), 0));
