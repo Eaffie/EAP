@@ -96,10 +96,10 @@ public class Node extends BaseEntity {
     private Integer socks;
 
     /**
-     * 地区(手填):hk / jp / sg / us / eu。空 = 其他档。
-     * 只用来给监控卡片的延迟上色(各地机房到国内三网的正常延迟差一倍以上,
+     * 地区(手填):两位 ISO 3166-1 alpha-2 国家代码(如 de / us / hk),或 other;空 = 其他档。
+     * 只用来给卡片的延迟上色(各地机房到国内三网的正常延迟差好几倍,
      * 用一套绝对阈值会把美国机器全标红);不参与线路、订阅、转发任何逻辑。
-     * 不做 IP 自动识别:机房注册地常和真实位置不符,用户明确要求手填。
+     * 阈值按「地区档次(tier)」走,前端 components/node-metrics.tsx 里维护;不做 IP 自动识别。
      */
     private String region;
 
@@ -108,6 +108,9 @@ public class Node extends BaseEntity {
      * 原先放在 monitor_node_meta 表,现在跟着转发机走,在「编辑转发机」里填;
      * 启动时由 NodeMetaSchema 从老表自动搬过来(幂等,老数据不丢)。
      */
+    // 不写 @JsonFormat 时 Boot 的 ObjectMapper 会把 LocalDate 序列化成 [2027,1,31] 数组,
+    // 前端 <input type=date> 直接拿不到 "2027-01-31"
+    @com.fasterxml.jackson.annotation.JsonFormat(shape = com.fasterxml.jackson.annotation.JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd")
     private java.time.LocalDate expireDate;
 
     /** 月流量额度(GB),null = 不限 */

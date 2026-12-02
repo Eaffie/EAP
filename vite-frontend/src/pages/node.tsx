@@ -88,7 +88,7 @@ interface Node {
   socks?: number; // 0 关 1 开
   status: number; // 1: 在线, 0: 离线
   lineTotal?: number; // 这台机器的线路总数(直连 + 中转)
-  /** 地区(手填):hk / jp / sg / us / eu;空 = 其他档,只影响监控配色 */
+  /** 地区(手填):两位国家代码(如 de / us / hk),空 = 其他档,只影响监控配色 */
   region?: string | null;
   /** 到期 / 额度(原监控页「到期 / 额度」弹窗,现在在编辑转发机里填) */
   expireDate?: string | null;
@@ -2137,6 +2137,11 @@ export default function NodePage() {
                     selectedKey={form.region || null}
                     inputValue={regionInput}
                     onInputChange={setRegionInput}
+                    // 打开时清空输入框,才能看到「常用 / 全部」整张表(否则只筛出当前选中的那一个国家);
+                    // 关掉时把中文名写回去,输入框看起来还是「美国」而不是空
+                    onOpenChange={(open) => {
+                      setRegionInput(open ? '' : (form.region ? regionLabel(form.region) : ''));
+                    }}
                     onSelectionChange={(key) => {
                       const code = key ? String(key) : '';
                       setForm(prev => ({ ...prev, region: code }));
