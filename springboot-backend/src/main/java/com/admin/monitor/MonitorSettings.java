@@ -55,11 +55,13 @@ public class MonitorSettings {
     public static final String SHOW_PROBE_LOSS = "show_probe_loss";
     public static final String SHOW_UPTIME = "show_uptime";
     public static final String SHOW_LOAD = "show_load";
+    /** 三网线路类型那一行(卡片底部,默认开) */
+    public static final String SHOW_LINE = "show_line";
 
-    /** 这 10 个都是布尔开关,存的是 "1"/"0";前端「显示」tab 与 settings/save 白名单共用 */
+    /** 这 11 个都是布尔开关,存的是 "1"/"0";前端「显示」tab 与 settings/save 白名单共用 */
     public static final String[] SHOW_KEYS = {
             SHOW_CPU, SHOW_MEM, SHOW_DISK, SHOW_TRAFFIC, SHOW_SPEED,
-            SHOW_TOTAL, SHOW_PROBE_DELAY, SHOW_PROBE_LOSS, SHOW_UPTIME, SHOW_LOAD,
+            SHOW_TOTAL, SHOW_PROBE_DELAY, SHOW_PROBE_LOSS, SHOW_UPTIME, SHOW_LOAD, SHOW_LINE,
     };
 
     /**
@@ -76,18 +78,20 @@ public class MonitorSettings {
     public static final String CARD_PROBE_LOSS = "card_probe_loss";
     public static final String CARD_UPTIME = "card_uptime";
     public static final String CARD_LOAD = "card_load";
+    /** 三网线路类型那一行(转发机卡片底部,默认开) */
+    public static final String CARD_LINE = "card_line";
 
     public static final String[] CARD_KEYS = {
             CARD_CPU, CARD_MEM, CARD_DISK, CARD_TRAFFIC, CARD_SPEED,
-            CARD_TOTAL, CARD_PROBE_DELAY, CARD_PROBE_LOSS, CARD_UPTIME, CARD_LOAD,
+            CARD_TOTAL, CARD_PROBE_DELAY, CARD_PROBE_LOSS, CARD_UPTIME, CARD_LOAD, CARD_LINE,
     };
 
     /** settings/save 的布尔开关白名单 = 两套都收 */
     public static final String[] TOGGLE_KEYS = {
             SHOW_CPU, SHOW_MEM, SHOW_DISK, SHOW_TRAFFIC, SHOW_SPEED,
-            SHOW_TOTAL, SHOW_PROBE_DELAY, SHOW_PROBE_LOSS, SHOW_UPTIME, SHOW_LOAD,
+            SHOW_TOTAL, SHOW_PROBE_DELAY, SHOW_PROBE_LOSS, SHOW_UPTIME, SHOW_LOAD, SHOW_LINE,
             CARD_CPU, CARD_MEM, CARD_DISK, CARD_TRAFFIC, CARD_SPEED,
-            CARD_TOTAL, CARD_PROBE_DELAY, CARD_PROBE_LOSS, CARD_UPTIME, CARD_LOAD,
+            CARD_TOTAL, CARD_PROBE_DELAY, CARD_PROBE_LOSS, CARD_UPTIME, CARD_LOAD, CARD_LINE,
     };
 
     private static final Map<String, String> DEFAULTS;

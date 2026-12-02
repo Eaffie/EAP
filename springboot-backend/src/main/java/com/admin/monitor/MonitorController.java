@@ -126,7 +126,9 @@ public class MonitorController {
     }
 
     @Resource
-    private MonitorSettings settings;    @Resource
+    private MonitorSettings settings;
+
+    @Resource
     private AlertService alertService;
     @Resource
     private OverviewService overviewService;
