@@ -37,11 +37,16 @@ public class NodeMetaSchema implements ApplicationRunner {
             {"public_show", "TINYINT NOT NULL DEFAULT 1 COMMENT '是否在公开状态页显示'"},
             {"public_name", "VARCHAR(64) NULL COMMENT '状态页显示名,空=用转发机名'"},
             // 三网线路类型检测(见 LineDetectService):家宽/机房回程经过哪些运营商 AS。
-            // 值:cn2/ctg/163、9929/cug/4837、cmin2/cmi/9808、red(直连)、err(测失败);NULL = 还没测过。
+            // 值:cn2/ctg/163、9929/cug/4837、cmin2/cmi/9808、via_ct/via_cu/via_cm(借道)、red(直连)、err(测失败);
+            // NULL = 还没测过。
+            // line_xx_via:借道时被借那家的档次代号(cn2/cmi/…) —— 卡片上要写清「借道移动 CMI」而不只是「借道移动」。
             // line_checked 单独记时间(毫秒),不和 node.updated_time 混:避免频繁重测,也方便 hover 显示。
-            {"line_ct", "VARCHAR(8) NULL COMMENT '电信线路:cn2/ctg/163/red/err,NULL=未测'"},
-            {"line_cu", "VARCHAR(8) NULL COMMENT '联通线路:9929/cug/4837/red/err,NULL=未测'"},
-            {"line_cm", "VARCHAR(8) NULL COMMENT '移动线路:cmin2/cmi/9808/red/err,NULL=未测'"},
+            {"line_ct", "VARCHAR(8) NULL COMMENT '电信线路:cn2/ctg/163/via_cu/via_cm/red/err,NULL=未测'"},
+            {"line_cu", "VARCHAR(8) NULL COMMENT '联通线路:9929/cug/4837/via_ct/via_cm/red/err,NULL=未测'"},
+            {"line_cm", "VARCHAR(8) NULL COMMENT '移动线路:cmin2/cmi/9808/via_ct/via_cu/red/err,NULL=未测'"},
+            {"line_ct_via", "VARCHAR(8) NULL COMMENT '电信借道时被借的档次(cmi/cmin2/9808...),没借道=NULL'"},
+            {"line_cu_via", "VARCHAR(8) NULL COMMENT '联通借道时被借的档次,没借道=NULL'"},
+            {"line_cm_via", "VARCHAR(8) NULL COMMENT '移动借道时被借的档次,没借道=NULL'"},
             {"line_checked", "BIGINT NULL COMMENT '三网线路上次检测时间(毫秒)'"},
     };
 

@@ -52,6 +52,14 @@ public class LineDetectService {
     static final String CU = "cu";
     static final String CM = "cm";
 
+    /** 借道:本运营商路径里没有它自己的 AS,但出现了别家的 —— 存这三个值(6 字符,VARCHAR(8) 放得下) */
+    static final String VIA_CT = "via_ct";
+    static final String VIA_CU = "via_cu";
+    static final String VIA_CM = "via_cm";
+
+    /** 遍历三家用的固定顺序(同一跳只可能命中一家;借道同档并列时取路径里更靠前的那一跳) */
+    private static final String[] CARRIERS = {CT, CU, CM};
+
     /**
      * 内置 IP 前缀 → origin AS 表(本地快路径,离线可用)。
      *
@@ -216,7 +224,7 @@ public class LineDetectService {
     /**
      * 节点回传的 LineDetectResult。三种运营商的等级各自独立判:
      *   ok=false → err(卡片上显示「?」);ok=true → 按 hop 里出现的运营商 AS 取最高档;
-     *   一个都不认识 → red(直连/国际 BGP 未优化)。
+     *   本家一个都没有但别家有 → 借道(via_xx + 被借那家的档次代号),三家都没有 → red(直连)。
      */
     public static void onReport(Long nodeId, JSONObject data) {
         LineDetectService s = INSTANCE;
@@ -229,6 +237,8 @@ public class LineDetectService {
                 return;
             }
             String ct = null, cu = null, cm = null;
+            // 借道时「被借的那条线」是哪一档(cmi / cmin2 / cn2 …),卡片和 hover 上要写全
+            String ctVia = null, cuVia = null, cmVia = null;
             for (int i = 0; i < results.size(); i++) {
                 JSONObject r = results.getJSONObject(i);
                 if (r == null) {
@@ -238,18 +248,21 @@ public class LineDetectService {
                 if (carrier == null) {
                     continue;
                 }
-                String value = r.getBooleanValue("ok")
+                Verdict v = r.getBooleanValue("ok")
                         ? classify(carrier, r.getJSONArray("hops"))
-                        : "err";
+                        : new Verdict("err", null);
                 switch (carrier) {
                     case CT:
-                        ct = value;
+                        ct = v.value;
+                        ctVia = v.via;
                         break;
                     case CU:
-                        cu = value;
+                        cu = v.value;
+                        cuVia = v.via;
                         break;
                     case CM:
-                        cm = value;
+                        cm = v.value;
+                        cmVia = v.via;
                         break;
                     default:
                         break;
@@ -261,58 +274,166 @@ public class LineDetectService {
             }
             s.jdbc.update("UPDATE node SET line_ct = ?, line_cu = ?, line_cm = ?, line_checked = ? WHERE id = ?",
                     ct, cu, cm, ts, nodeId);
+            // 借道明细单独一条 UPDATE:列还没加出来时只丢「借道 XX」这半句,主线判定照样落库
+            try {
+                s.jdbc.update("UPDATE node SET line_ct_via = ?, line_cu_via = ?, line_cm_via = ? WHERE id = ?",
+                        ctVia, cuVia, cmVia, nodeId);
+            } catch (Exception e) {
+                log.debug("写入借道明细失败(列还没加出来?): {}", e.getMessage());
+            }
             // 历史:每次检测都留一行(检测失败时三列都是 NULL)。单独 try/catch:
             // 历史表建不出来也不影响 node 上的「当前值」。
             // 【三家全部失败时历史写 NULL 而不是 err】历史块用「三列全空」来表示「那天没测成」,
             // 比三行问号更一眼;node 表仍保留 err,卡片上按运营商单独显示「?」。
             boolean allFailed = "err".equals(ct) && "err".equals(cu) && "err".equals(cm);
+            String hct = allFailed ? null : ct;
+            String hcu = allFailed ? null : cu;
+            String hcm = allFailed ? null : cm;
             try {
-                s.jdbc.update("INSERT INTO node_line_history (node_id, ts, line_ct, line_cu, line_cm) " +
-                                "VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE " +
-                                "line_ct = VALUES(line_ct), line_cu = VALUES(line_cu), line_cm = VALUES(line_cm)",
-                        nodeId, ts, allFailed ? null : ct, allFailed ? null : cu, allFailed ? null : cm);
+                s.jdbc.update("INSERT INTO node_line_history (node_id, ts, line_ct, line_cu, line_cm, " +
+                                "line_ct_via, line_cu_via, line_cm_via) " +
+                                "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE " +
+                                "line_ct = VALUES(line_ct), line_cu = VALUES(line_cu), line_cm = VALUES(line_cm), " +
+                                "line_ct_via = VALUES(line_ct_via), line_cu_via = VALUES(line_cu_via), " +
+                                "line_cm_via = VALUES(line_cm_via)",
+                        nodeId, ts, hct, hcu, hcm,
+                        allFailed ? null : ctVia, allFailed ? null : cuVia, allFailed ? null : cmVia);
             } catch (Exception e) {
-                log.debug("写入三网线路检测历史失败: {}", e.getMessage());
+                // 老库的历史表还没补出 via 列:退回老写法,别把这次历史整条丢掉
+                try {
+                    s.jdbc.update("INSERT INTO node_line_history (node_id, ts, line_ct, line_cu, line_cm) " +
+                                    "VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE " +
+                                    "line_ct = VALUES(line_ct), line_cu = VALUES(line_cu), line_cm = VALUES(line_cm)",
+                            nodeId, ts, hct, hcu, hcm);
+                } catch (Exception e2) {
+                    log.debug("写入三网线路检测历史失败: {}", e2.getMessage());
+                }
             }
-            log.info("节点 {} 三网线路判定完成: 电信={} 联通={} 移动={}", nodeId, ct, cu, cm);
+            log.info("节点 {} 三网线路判定完成: 电信={}{} 联通={}{} 移动={}{}", nodeId,
+                    ct, ctVia == null ? "" : "(" + ctVia + ")",
+                    cu, cuVia == null ? "" : "(" + cuVia + ")",
+                    cm, cmVia == null ? "" : "(" + cmVia + ")");
         } catch (Exception e) {
             log.debug("保存三网线路检测结果失败: {}", e.getMessage());
         }
     }
 
-    /** 单个运营商:按 hop 顺序收集该家所有已知 AS,取最高档;一个都没有 → red */
-    static String classify(String carrier, JSONArray hops) {
-        String[] order = CT.equals(carrier) ? CT_ORDER : CU.equals(carrier) ? CU_ORDER
-                : CM.equals(carrier) ? CM_ORDER : null;
+    /**
+     * 单个运营商独立判,三步顺序不能变:
+     *   ① 路径里有【本运营商】的 AS → 按本家档次取最高(绿 > 蓝 > 橙);
+     *   ② 本家一个都没有、但路径里有别家的 AS → 记「借道」(via_ct / via_cu / via_cm),
+     *      取别家里出现过的最高档;同档并列取路径里更靠前的那一跳(离我们最近的证据);
+     *   ③ 三家的 AS 一个都没有 → red(直连,没走任何国内骨干)。
+     *
+     * 【为什么联通会借道移动】HK-HYk 到联通测速点的实际路径是 CMI(223.120.2.x) → 移动 221.183.x → 联通终点,
+     * 整条路没有联通 AS;以前一律记 red(直连)是错的 —— 它明明是绕移动回来的。
+     */
+    static Verdict classify(String carrier, JSONArray hops) {
+        String[] order = orderOf(carrier);
         if (order == null || hops == null || hops.isEmpty()) {
-            return "red";
+            return new Verdict("red", null);
         }
-        boolean[] seen = new boolean[order.length];
+        // ① 本运营商
+        int own = bestRank(order, carrier, hops);
+        if (own >= 0) {
+            return new Verdict(order[own], null);
+        }
+        // ② 借道:每跳只看一次 AS,取别家出现过的最高档
+        String via = null;
+        String viaTier = null;
+        int best = Integer.MAX_VALUE;
         for (int i = 0; i < hops.size(); i++) {
             JSONObject hop = hops.getJSONObject(i);
             if (hop == null) {
                 continue;
             }
-            String ip = hop.getString("ip");
-            if (ip == null || ip.isEmpty()) {
+            int asn = asnOf(hop.getString("ip"));
+            if (asn <= 0) {
                 continue;
             }
-            String key = keyOf(carrier, asnOf(ip));
-            if (key == null) {
-                continue;
-            }
-            for (int k = 0; k < order.length; k++) {
-                if (order[k].equals(key)) {
-                    seen[k] = true;
+            for (String other : CARRIERS) {
+                if (other.equals(carrier)) {
+                    continue;
+                }
+                String key = keyOf(other, asn);
+                int rank = rankOf(orderOf(other), key);
+                if (rank >= 0 && rank < best) {
+                    best = rank;
+                    via = viaOf(other);
+                    viaTier = key;
                 }
             }
         }
-        for (int k = 0; k < order.length; k++) {
-            if (seen[k]) {
-                return order[k];
+        // ③ 三家一个都不认识
+        return via == null ? new Verdict("red", null) : new Verdict(via, viaTier);
+    }
+
+    /** 一个运营商的判定结果:value 存 line_xx,via 存 line_xx_via(借道时被借那家的档次,没借道 = null) */
+    static final class Verdict {
+        final String value;
+        final String via;
+
+        Verdict(String value, String via) {
+            this.value = value;
+            this.via = via;
+        }
+    }
+
+    /** 该运营商的档次顺序;不是三网之一返回 null */
+    static String[] orderOf(String carrier) {
+        if (CT.equals(carrier)) {
+            return CT_ORDER;
+        }
+        if (CU.equals(carrier)) {
+            return CU_ORDER;
+        }
+        if (CM.equals(carrier)) {
+            return CM_ORDER;
+        }
+        return null;
+    }
+
+    /** 运营商 → 借道标记 */
+    static String viaOf(String carrier) {
+        if (CT.equals(carrier)) {
+            return VIA_CT;
+        }
+        if (CU.equals(carrier)) {
+            return VIA_CU;
+        }
+        if (CM.equals(carrier)) {
+            return VIA_CM;
+        }
+        return null;
+    }
+
+    /** 档次 key 在 order 里的序号:0 = 最高档(绿);不是这一档/认不出返回 -1 */
+    static int rankOf(String[] order, String key) {
+        if (order == null || key == null) {
+            return -1;
+        }
+        for (int i = 0; i < order.length; i++) {
+            if (order[i].equals(key)) {
+                return i;
             }
         }
-        return "red";
+        return -1;
+    }
+
+    /** 某家在整条路径里出现过的最高档序号;一个都没有返回 -1 */
+    static int bestRank(String[] order, String carrier, JSONArray hops) {
+        int best = -1;
+        for (int i = 0; i < hops.size(); i++) {
+            JSONObject hop = hops.getJSONObject(i);
+            if (hop == null) {
+                continue;
+            }
+            int rank = rankOf(order, keyOf(carrier, asnOf(hop.getString("ip"))));
+            if (rank >= 0 && (best < 0 || rank < best)) {
+                best = rank;
+            }
+        }
+        return best;
     }
 
     /** AS → 该运营商的档次 key;不属于这家/不是已知档次的 AS 返回 null */
@@ -439,11 +560,20 @@ public class LineDetectService {
         Map<Long, Map<String, Object>> out = new LinkedHashMap<>();
         try {
             for (Map<String, Object> row : jdbc.queryForList(
-                    "SELECT id, line_ct, line_cu, line_cm, line_checked FROM node")) {
+                    "SELECT id, line_ct, line_cu, line_cm, line_ct_via, line_cu_via, line_cm_via, line_checked " +
+                            "FROM node")) {
                 out.put(((Number) row.get("id")).longValue(), row);
             }
         } catch (Exception e) {
-            // node 表还没加列 / 查询失败:四列按 null 输出,前端显示「未测」
+            // via 列还没加出来:退回旧查询,至少卡片上「CN2 / 直连」这些判定还在
+            try {
+                for (Map<String, Object> row : jdbc.queryForList(
+                        "SELECT id, line_ct, line_cu, line_cm, line_checked FROM node")) {
+                    out.put(((Number) row.get("id")).longValue(), row);
+                }
+            } catch (Exception e2) {
+                // node 表还没加列 / 查询失败:四列按 null 输出,前端显示「未测」
+            }
         }
         return out;
     }

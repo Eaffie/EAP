@@ -128,6 +128,7 @@ export default function NodeMonitorModal({ node, scope, onClose }: { node: any |
   const lossDomain: [number, number] = [0, Math.ceil(lossMax / 10) * 10];
 
   // 线路类型:第一条 + 之后每个「和上一条不一样」的记录(只列变化,方便一眼看出哪天变的)
+  // 【借道的明细也算变化】同是 via_cm,借的线从 CMI 换成 9808 也要露出来,所以比 value + via 两个字段
   const lineRecords: any[] = lineHistory || [];
   const lineRows: { rec: any; changed: Set<string> }[] = [];
   if (lineRecords.length > 0) {
@@ -138,6 +139,7 @@ export default function NodeMonitorModal({ node, scope, onClose }: { node: any |
       const changed = new Set<string>();
       for (const k of ["ct", "cu", "cm"]) {
         if ((prev[k] || null) !== (cur[k] || null)) changed.add(k);
+        if ((prev[k + "_via"] || null) !== (cur[k + "_via"] || null)) changed.add(k);
       }
       if (changed.size > 0) lineRows.push({ rec: cur, changed });
     }
@@ -302,16 +304,16 @@ export default function NodeMonitorModal({ node, scope, onClose }: { node: any |
               ) : lineRecords.length === 0 ? (
                 <div className="text-xs text-default-500 py-2">还没有检测记录,节点连上后会自动测一次</div>
               ) : lineRecords.length === 1 ? (
-                // 只有一条:直接一行「电信 CN2 · 联通 9929 · 移动 CMIN2」+ 检测时间
+                // 只有一条:直接一行「电信 CN2 · 联通 借道移动 CMI · 移动 CMIN2」+ 检测时间
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                   {[
-                    { label: "电信", v: lineRecords[0].ct },
-                    { label: "联通", v: lineRecords[0].cu },
-                    { label: "移动", v: lineRecords[0].cm },
+                    { label: "电信", v: lineRecords[0].ct, via: lineRecords[0].ct_via },
+                    { label: "联通", v: lineRecords[0].cu, via: lineRecords[0].cu_via },
+                    { label: "移动", v: lineRecords[0].cm, via: lineRecords[0].cm_via },
                   ].map((it) => (
                     <span key={it.label} className="inline-flex items-center gap-1 whitespace-nowrap">
                       <span className="text-default-500">{it.label}</span>
-                      <span className="font-medium" style={{ color: lineColor(it.v) }}>{lineText(it.v)}</span>
+                      <span className="font-medium" style={{ color: lineColor(it.v, it.via) }}>{lineText(it.v, it.via)}</span>
                     </span>
                   ))}
                   <span className="text-[11px] text-default-400">{fmtCheckedAt(lineRecords[0].ts)} 检测</span>
@@ -329,20 +331,20 @@ export default function NodeMonitorModal({ node, scope, onClose }: { node: any |
                           <span className="text-default-400">检测失败(三网都没取到)</span>
                         ) : (
                           [
-                            { label: "电信", key: "ct", v: rec.ct },
-                            { label: "联通", key: "cu", v: rec.cu },
-                            { label: "移动", key: "cm", v: rec.cm },
+                            { label: "电信", key: "ct", v: rec.ct, via: rec.ct_via },
+                            { label: "联通", key: "cu", v: rec.cu, via: rec.cu_via },
+                            { label: "移动", key: "cm", v: rec.cm, via: rec.cm_via },
                           ].map((it) => (
                             <span key={it.key} className="inline-flex items-center gap-1 whitespace-nowrap">
                               {changed.has(it.key) && (
-                                <span className="text-[8px] leading-none" style={{ color: lineColor(it.v) }}>●</span>
+                                <span className="text-[8px] leading-none" style={{ color: lineColor(it.v, it.via) }}>●</span>
                               )}
                               <span className="text-default-500">{it.label}</span>
                               <span
                                 className={changed.has(it.key) ? "font-semibold" : "font-medium"}
-                                style={{ color: lineColor(it.v) }}
+                                style={{ color: lineColor(it.v, it.via) }}
                               >
-                                {lineText(it.v)}
+                                {lineText(it.v, it.via)}
                               </span>
                             </span>
                           ))

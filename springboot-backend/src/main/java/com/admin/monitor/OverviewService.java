@@ -106,6 +106,10 @@ public class OverviewService {
             o.put("lineCt", line == null ? null : line.get("line_ct"));
             o.put("lineCu", line == null ? null : line.get("line_cu"));
             o.put("lineCm", line == null ? null : line.get("line_cm"));
+            // 借道明细:via_ct/via_cu/via_cm 时「借的是哪条线」的档次代号(cmi/9808/cn2…)
+            o.put("lineCtVia", line == null ? null : line.get("line_ct_via"));
+            o.put("lineCuVia", line == null ? null : line.get("line_cu_via"));
+            o.put("lineCmVia", line == null ? null : line.get("line_cm_via"));
             o.put("lineChecked", line == null ? null : line.get("line_checked"));
             o.put("lineSupported", LineDetectService.supports(n.get("version") == null ? null : n.get("version").toString()));
             o.put("probeHistory", probeHistory.getOrDefault(id, Map.of()));

@@ -64,9 +64,11 @@ public class MonitorSchema implements ApplicationRunner {
             // 三网线路类型检测历史:每次检测都插一行(不管有没有变),曲线弹窗里用来判断「线路哪天变过」。
             // 12 小时一条,一台一年 730 行;保留 1 年,超期由 LineDetectService.purgeHistory 清理。
             // 检测失败也插一行(三列都 NULL),这样能看出「那天没测成」。
+            // line_xx_via:借道时被借那家的档次(cmi/cn2/…),老库由 addLineViaColumns() 补。
             "CREATE TABLE IF NOT EXISTS `node_line_history` (" +
                     "`node_id` INT NOT NULL, `ts` BIGINT NOT NULL, `line_ct` VARCHAR(8) NULL," +
                     "`line_cu` VARCHAR(8) NULL, `line_cm` VARCHAR(8) NULL," +
+                    "`line_ct_via` VARCHAR(8) NULL, `line_cu_via` VARCHAR(8) NULL, `line_cm_via` VARCHAR(8) NULL," +
                     "PRIMARY KEY (`node_id`, `ts`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='三网线路类型检测历史'",
     };
 
@@ -105,7 +107,19 @@ public class MonitorSchema implements ApplicationRunner {
         }
         addMetricColumns();
         addProbeTargetScope();
+        addLineViaColumns();
         seedProbeTargets();
+    }
+
+    /**
+     * 三网线路历史补「借道明细」三列(老库没有)。缺了也能跑:LineDetectService 写历史时
+     * 会退回只存三列,卡片上的判定不受影响 —— 只是曲线弹窗里看不到「借的是哪条线」。
+     */
+    private void addLineViaColumns() {
+        for (String c : new String[]{"line_ct_via", "line_cu_via", "line_cm_via"}) {
+            ensureColumn("node_line_history", c, "VARCHAR(8) NULL COMMENT '借道时被借那家的档次'",
+                    "历史里只显示「借道XX」,看不到借的是哪条线");
+        }
     }
 
     /** 幂等地给 monitor_metric 补 1.4.0 的新列;单列失败只记日志,不影响启动和别的列 */

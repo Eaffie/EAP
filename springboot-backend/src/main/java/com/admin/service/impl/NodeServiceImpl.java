@@ -148,6 +148,9 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
                 n.setLineCt((String) l.get("line_ct"));
                 n.setLineCu((String) l.get("line_cu"));
                 n.setLineCm((String) l.get("line_cm"));
+                n.setLineCtVia((String) l.get("line_ct_via"));
+                n.setLineCuVia((String) l.get("line_cu_via"));
+                n.setLineCmVia((String) l.get("line_cm_via"));
                 Object checked = l.get("line_checked");
                 n.setLineChecked(checked == null ? null : ((Number) checked).longValue());
             }

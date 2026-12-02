@@ -118,10 +118,22 @@ public class MonitorController {
         long nodeId = Long.parseLong(idObj.toString());
         String range = String.valueOf(params.getOrDefault("range", "24h"));
         Window w = Window.of(range);
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT ts, line_ct ct, line_cu cu, line_cm cm FROM node_line_history " +
-                        "WHERE node_id = ? AND ts >= ? ORDER BY ts",
-                nodeId, System.currentTimeMillis() - w.spanMs);
+        long since = System.currentTimeMillis() - w.spanMs;
+        List<Map<String, Object>> rows;
+        try {
+            // line_xx_via:借道时被借那家的档次(弹窗上「借道移动 CMI」的 CMI 半句)
+            rows = jdbc.queryForList(
+                    "SELECT ts, line_ct ct, line_cu cu, line_cm cm, " +
+                            "line_ct_via ct_via, line_cu_via cu_via, line_cm_via cm_via " +
+                            "FROM node_line_history WHERE node_id = ? AND ts >= ? ORDER BY ts",
+                    nodeId, since);
+        } catch (Exception e) {
+            // 老库还没补出 via 列:退回三列,历史块照常显示,只是没有「借的哪条线」
+            rows = jdbc.queryForList(
+                    "SELECT ts, line_ct ct, line_cu cu, line_cm cm FROM node_line_history " +
+                            "WHERE node_id = ? AND ts >= ? ORDER BY ts",
+                    nodeId, since);
+        }
         return R.ok(Map.of("range", w.range, "points", rows));
     }
 

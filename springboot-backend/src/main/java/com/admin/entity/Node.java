@@ -85,7 +85,8 @@ public class Node extends BaseEntity {
 
     /**
      * 三网线路类型(不入库,查询时从 node 表的 line_* 列填入,见 LineDetectService)。
-     * 值:cn2/ctg/163、9929/cug/4837、cmin2/cmi/9808、red(直连)、err(测失败);null = 还没测过。
+     * 值:cn2/ctg/163、9929/cug/4837、cmin2/cmi/9808、via_ct/via_cu/via_cm(借道)、red(直连)、err(测失败);
+     * null = 还没测过。
      * 放在这里而不是做成实体列:老库还没 ALTER 时也不会让 node 查询直接崩。
      */
     @com.baomidou.mybatisplus.annotation.TableField(exist = false)
@@ -96,6 +97,16 @@ public class Node extends BaseEntity {
 
     @com.baomidou.mybatisplus.annotation.TableField(exist = false)
     private String lineCm;
+
+    /** 借道时被借那家的档次代号(cmi/cmin2/9808/cn2…),没借道 = null;卡片上写「借道移动 CMI」用 */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private String lineCtVia;
+
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private String lineCuVia;
+
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private String lineCmVia;
 
     /** 上次三网线路检测时间(毫秒);null = 没测过 */
     @com.baomidou.mybatisplus.annotation.TableField(exist = false)

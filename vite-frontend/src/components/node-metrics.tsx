@@ -280,14 +280,23 @@ const NEUTRAL_DOT = "#9ca3af";
 
 /**
  * 线路档次 → 显示文字 / AS / 颜色。
- * 值来自后端 LineDetectService:cn2/ctg/163、9929/cug/4837、cmin2/cmi/9808、red(直连)、err(测失败)。
+ * 值来自后端 LineDetectService:cn2/ctg/163、9929/cug/4837、cmin2/cmi/9808、red(直连)、err(测失败),
+ * 以及借道 via_ct/via_cu/via_cm(本家路径里没有自己的 AS,走的是别家)。
+ * 借道时后端还会给一个「被借那家的档次」(cmi/9808/cn2…,存在 line_xx_via),所以卡片上能写清
+ * 「借道移动 CMI」,颜色也跟被借的那条线走。
  * 这里和卡片、曲线弹窗共用同一份映射,改一处两边都变。
  */
 export const LINE_TEXT: Record<string, string> = {
   cn2: "CN2", ctg: "CTG", "163": "163",
   "9929": "9929", cug: "CUG", "4837": "4837",
   cmin2: "CMIN2", cmi: "CMI", "9808": "9808",
+  via_ct: "借道电信", via_cu: "借道联通", via_cm: "借道移动",
   red: "直连",
+};
+
+/** 哪些值是「借道」——这几个的颜色/AS 都跟被借的那条线走,不是本家 */
+export const LINE_VIA: Record<string, boolean> = {
+  via_ct: true, via_cu: true, via_cm: true,
 };
 
 export const LINE_AS: Record<string, string> = {
@@ -306,15 +315,34 @@ export const LINE_TIER_COLOR: Record<string, string> = {
 
 export const LINE_NEUTRAL = "#9ca3af";
 
-/** 没测过 / 测失败 / 认不出的值:显示「?」,灰 */
-export const lineText = (v?: string | null): string => {
-  if (!v || v === "err") return "?";
-  return LINE_TEXT[v] || "?";
+/**
+ * 线路显示文字。via = 借道时被借那家的档次代号(后端 line_xx_via):
+ *   cn2 → CN2、red → 直连、via_cm + cmi → 「借道移动 CMI」。
+ * 没测过 / 测失败 / 认不出的值 → 「?」。
+ */
+export const lineText = (v?: string | null, via?: string | null): string => {
+  if (!v || v === "err" || !LINE_TEXT[v]) return "?";
+  const base = LINE_TEXT[v];
+  if (LINE_VIA[v]) {
+    // 老记录只有 via_xx、没有明细:退成「借道移动」,不瞎猜借的是哪条线
+    const t = via ? LINE_TEXT[via] : null;
+    return t ? `${base} ${t}` : base;
+  }
+  return base;
 };
 
-export const lineColor = (v?: string | null): string => {
+/** 线路颜色:借道用「被借那条线」的档次颜色(借到 CMI 就是蓝的);明细缺失时给中性灰 */
+export const lineColor = (v?: string | null, via?: string | null): string => {
   if (!v || v === "err") return LINE_NEUTRAL;
+  if (LINE_VIA[v]) return (via && LINE_TIER_COLOR[via]) || LINE_NEUTRAL;
   return LINE_TIER_COLOR[v] || LINE_NEUTRAL;
+};
+
+/** hover 用的 AS 号:借道时给被借那条线的(AS58453),不是借道方自己的 */
+export const lineAs = (v?: string | null, via?: string | null): string | undefined => {
+  if (!v) return undefined;
+  if (LINE_VIA[v]) return via ? LINE_AS[via] : undefined;
+  return LINE_AS[v];
 };
 
 /** 检测时间(毫秒)→「2026-12-02 10:30」;没有就空串 */
@@ -496,10 +524,14 @@ export type MonitorNode = {
   probes?: MonitorProbe[];
   probeHistory?: Record<string, ProbePoint[]>;
   probeSupported?: boolean;
-  /** 三网线路类型:cn2/ctg/163、9929/cug/4837、cmin2/cmi/9808、red、err;null = 没测过 */
+  /** 三网线路类型:cn2/ctg/163、9929/cug/4837、cmin2/cmi/9808、via_ct/via_cu/via_cm(借道)、red、err;null = 没测过 */
   lineCt?: string | null;
   lineCu?: string | null;
   lineCm?: string | null;
+  /** 借道时被借那家的档次(cmi/cmin2/9808…),没借道 = null */
+  lineCtVia?: string | null;
+  lineCuVia?: string | null;
+  lineCmVia?: string | null;
   /** 上次检测时间(毫秒) */
   lineChecked?: number | null;
   /** 节点端是否支持 LineDetect(1.4.1+);false = 显示「需升级节点端」 */
@@ -595,11 +627,12 @@ const dotColor = (avg: number | null, region?: string | null): string => {
 };
 
 /**
- * 三网线路类型一行:电信 / 联通 / 移动 三个代号并排,字号 10px,绝不换行。
+ * 三网线路类型一行:电信 / 联通 / 移动 三个标签并排,字号 10px,三列等宽铺满卡片、内容居中、绝不换行。
  * - 节点端 < 1.4.1 → 「线路:需升级节点端」
  * - 三列都还没有值 → 「线路:未测」
  * - 单个运营商测失败(err) / 还没值 → 那个显示「?」,其它照常
- * hover 显示「电信 CN2 (AS4809) · 联通 9929 (AS9929) · 移动 CMIN2 (AS58807) · 2026-12-02 10:30 检测」
+ * - 借道写明借的是哪条线:via_cm + cmi → 「借道移动 CMI」,颜色用被借那条线的档次色
+ * hover 显示「电信 CN2 (AS4809) · 联通 借道移动 CMI (AS58453) · 移动 CMI (AS58453) · 2026-12-02 10:30 检测」
  */
 function LineRow({ m }: { m: MonitorNode }) {
   if (m.lineSupported === false) {
@@ -612,31 +645,31 @@ function LineRow({ m }: { m: MonitorNode }) {
     return <div className="whitespace-nowrap text-[10px] leading-none text-default-400">线路:未测</div>;
   }
 
-  const items: { label: string; v: string | null }[] = [
-    { label: "电信", v: ct },
-    { label: "联通", v: cu },
-    { label: "移动", v: cm },
+  const items: { label: string; v: string | null; via: string | null }[] = [
+    { label: "电信", v: ct, via: m.lineCtVia || null },
+    { label: "联通", v: cu, via: m.lineCuVia || null },
+    { label: "移动", v: cm, via: m.lineCmVia || null },
   ];
   const at = fmtCheckedAt(m.lineChecked);
   const hover = items
     .map((it) => {
       if (!it.v) return `${it.label} ?`;
       if (it.v === "err") return `${it.label} 测失败`;
-      const as = LINE_AS[it.v];
-      return `${it.label} ${lineText(it.v)}${as ? ` (${as})` : ""}`;
+      const as = lineAs(it.v, it.via);
+      return `${it.label} ${lineText(it.v, it.via)}${as ? ` (${as})` : ""}`;
     })
     .join(" · ") + (at ? ` · ${at} 检测` : "");
 
   return (
     <div
-      className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-[10px] leading-none"
+      className="grid w-full grid-cols-3 gap-2 whitespace-nowrap text-[10px] leading-none"
       title={hover}
     >
       {items.map((it) => (
-        <span key={it.label} className="inline-flex shrink-0 items-center gap-1">
-          <span className="text-default-500">{it.label}</span>
-          <span className="font-medium" style={{ color: lineColor(it.v) }}>
-            {it.v === "err" ? "?" : lineText(it.v)}
+        <span key={it.label} className="min-w-0 text-center whitespace-nowrap">
+          <span className="text-default-500">{it.label} </span>
+          <span className="font-medium" style={{ color: lineColor(it.v, it.via) }}>
+            {it.v === "err" ? "?" : lineText(it.v, it.via)}
           </span>
         </span>
       ))}
