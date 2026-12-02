@@ -476,7 +476,12 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
         node.setName(nodeUpdateDto.getName());
         node.setIp(StrUtil.trim(nodeUpdateDto.getIp()));
         node.setServerIp(StrUtil.trim(nodeUpdateDto.getServerIp()));
-        node.setDomain(StrUtil.trim(nodeUpdateDto.getDomain()));
+        // domain 不能"没传就清空":早先这里无条件 setDomain(trim(dto.getDomain())),
+        // 谁调 update 时漏了 domain 这个字段,库里那条连接域名就被抹成空(US-USME1 就这么丢的)。
+        // 现在按约定:null = 不改(不碰这一列),空串 = 明确要清空。
+        if (nodeUpdateDto.getDomain() != null) {
+            node.setDomain(StrUtil.trim(nodeUpdateDto.getDomain()));
+        }
         node.setPortSta(nodeUpdateDto.getPortSta());
         node.setPortEnd(nodeUpdateDto.getPortEnd());
         node.setHttp(nodeUpdateDto.getHttp());
