@@ -13,6 +13,7 @@ import { safeLogout } from '@/utils/logout';
 import { siteConfig, SITE_CONFIG_UPDATED } from '@/config/site';
 import SkinPicker from '@/components/skin-picker';
 import ClientRecommendBanner from '@/components/client-recommend-banner';
+import { isAdmin as checkIsAdmin } from "@/utils/auth";
 
 interface MenuItem {
   path: string;
@@ -244,14 +245,10 @@ export default function AdminLayout({
     // 获取用户信息
     const name = localStorage.getItem('name') || 'Admin';
     
-    // 兼容处理：如果没有admin字段，根据role_id判断（0为管理员）
-    let adminFlag = localStorage.getItem('admin') === 'true';
-    if (localStorage.getItem('admin') === null) {
-      const roleId = parseInt(localStorage.getItem('role_id') || '1', 10);
-      adminFlag = roleId === 0;
-      // 补充设置admin字段，避免下次再次判断
-      localStorage.setItem('admin', adminFlag.toString());
-    }
+    // 单一判断口径:和路由守卫(App.tsx / ProtectedRoute)用同一个 checkIsAdmin()(解 JWT 里的 role_id)。
+    // 以前这里读 localStorage.admin —— 第一次算完就写死缓存了,而路由读 token;
+    // 两边一旦不一致,表现就是「菜单里看得到监控,点进去却被当成车友弹到我的订阅」。
+    const adminFlag = checkIsAdmin();
     
     setUsername(name);
     setIsAdmin(adminFlag);
