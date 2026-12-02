@@ -48,7 +48,7 @@ public class OverviewService {
         }
         Map<Long, List<Map<String, Object>>> probes = new java.util.HashMap<>();
         for (Map<String, Object> r : jdbc.queryForList(
-                "SELECT p.node_id, t.id targetId, t.name, ROUND(p.avg_ms,1) avg, ROUND(p.loss,1) loss FROM monitor_probe p " +
+                "SELECT p.node_id, t.id targetId, t.name, t.scope scope, ROUND(p.avg_ms,1) avg, ROUND(p.loss,1) loss FROM monitor_probe p " +
                         "JOIN (SELECT node_id, target_id, MAX(ts) ts FROM monitor_probe WHERE gran = 1 AND ts >= ? GROUP BY node_id, target_id) q " +
                         "ON p.node_id = q.node_id AND p.target_id = q.target_id AND p.ts = q.ts AND p.gran = 1 " +
                         "JOIN monitor_probe_target t ON t.id = p.target_id ORDER BY t.sort, t.id", now - 15 * 60_000L)) {
@@ -57,10 +57,8 @@ public class OverviewService {
         // 三网历史色块:最近若干个点的延迟/丢包,前端画成一排小方块
         Map<Long, Map<Integer, List<Map<String, Object>>>> probeHistory = probeHistory(now);
         Map<Long, Long> since = new java.util.HashMap<>();
-        if (!publicOnly) {
-            for (Map<String, Object> n : nodes) {
-                since.put(((Number) n.get("id")).longValue(), NodeUsage.cycleStart(((Number) n.get("resetDay")).intValue()));
-            }
+        for (Map<String, Object> n : nodes) {
+            since.put(((Number) n.get("id")).longValue(), NodeUsage.cycleStart(((Number) n.get("resetDay")).intValue()));
         }
         Map<Long, long[]> used = nodeUsage.usageSince(since);
 
@@ -83,40 +81,43 @@ public class OverviewService {
             o.put("probes", probes.getOrDefault(id, List.of()));
             // 地区:只用来给延迟上色(前端按地区分档),公开状态页也带 —— 不是敏感信息
             o.put("region", n.get("region"));
+            // 1.4.0 的机器画像。
+            // 【「有没有报」看 cores,不看值本身】负载 0.00、TCP 0 都是合法数据(机器真的闲着),
+            // 用「等于 0 就算没报」会把它们显示成「—」。cores 只有 1.4.0 及以上才会报,
+            // 拿它当整批字段的开关:有 cores 就原样给(哪怕全是 0),没有就全给 null 让前端显示「—」。
+            // 这些字段(系统 / 核数 / 内存与硬盘的绝对量 / 开机时长)公开状态页也要用来画新版卡片,
+            // 都不涉及隐私;负载和连接数只给管理员。
+            boolean hasStat = l != null && l.get("cores") != null && ((Number) l.get("cores")).longValue() > 0;
+            o.put("os", l == null ? null : blankToNull(l.get("os")));
+            o.put("cores", hasStat ? l.get("cores") : null);
+            o.put("memUsed", hasStat ? l.get("memUsed") : null);
+            o.put("memTotal", hasStat ? l.get("memTotal") : null);
+            o.put("diskUsed", hasStat ? l.get("diskUsed") : null);
+            o.put("diskTotal", hasStat ? l.get("diskTotal") : null);
+            // uptime 是 1.3.0 就有的老字段,一直有值;0 只可能是没读到
+            o.put("uptime", l == null ? null : zeroToNull(l.get("uptime")));
+            // 状态页也要画延迟色块和「节点需升级」提示:给版本支持标记,但不给版本号本身
+            o.put("probeSupported", ProbeService.supports(n.get("version") == null ? null : n.get("version").toString()));
+            o.put("probeHistory", probeHistory.getOrDefault(id, Map.of()));
+            long[] u = used.getOrDefault(id, new long[]{0, 0});
+            o.put("cycleRx", u[0]);
+            o.put("cycleTx", u[1]);
             if (!publicOnly) {
-                // 1.4.0 的机器画像。
-                // 【「有没有报」看 cores,不看值本身】负载 0.00、TCP 0 都是合法数据(机器真的闲着),
-                // 用「等于 0 就算没报」会把它们显示成「—」。cores 只有 1.4.0 及以上才会报,
-                // 拿它当整批字段的开关:有 cores 就原样给(哪怕全是 0),没有就全给 null 让前端显示「—」。
-                boolean hasStat = l != null && l.get("cores") != null && ((Number) l.get("cores")).longValue() > 0;
-                o.put("os", l == null ? null : blankToNull(l.get("os")));
-                o.put("cores", hasStat ? l.get("cores") : null);
                 o.put("load1", hasStat ? l.get("load1") : null);
                 o.put("load5", hasStat ? l.get("load5") : null);
                 o.put("load15", hasStat ? l.get("load15") : null);
-                o.put("memUsed", hasStat ? l.get("memUsed") : null);
-                o.put("memTotal", hasStat ? l.get("memTotal") : null);
-                o.put("diskUsed", hasStat ? l.get("diskUsed") : null);
-                o.put("diskTotal", hasStat ? l.get("diskTotal") : null);
                 o.put("tcpCount", hasStat ? l.get("tcpCount") : null);
                 o.put("udpCount", hasStat ? l.get("udpCount") : null);
-                // uptime 是 1.3.0 就有的老字段,一直有值;0 只可能是没读到
-                o.put("uptime", l == null ? null : zeroToNull(l.get("uptime")));
-                o.put("probeHistory", probeHistory.getOrDefault(id, Map.of()));
                 o.put("serverIp", n.get("serverIp"));
                 // 公网 IPv6:和 IPv4 同一行显示(只有管理员看得到,状态页不给)
                 o.put("serverIpv6", blankToNull(n.get("serverIpv6")));
                 o.put("version", n.get("version"));
-                o.put("probeSupported", ProbeService.supports(n.get("version") == null ? null : n.get("version").toString()));
                 o.put("expireDate", n.get("expireDate") == null ? null : n.get("expireDate").toString());
                 o.put("quotaGb", n.get("quotaGb"));
                 o.put("resetDay", n.get("resetDay"));
                 o.put("trafficMode", n.get("trafficMode"));
                 o.put("publicShow", ((Number) n.get("publicShow")).intValue() == 1);
                 o.put("publicName", pn);
-                long[] u = used.getOrDefault(id, new long[]{0, 0});
-                o.put("cycleRx", u[0]);
-                o.put("cycleTx", u[1]);
                 o.put("cycleUsed", NodeUsage.counted(u[0], u[1], String.valueOf(n.get("trafficMode"))));
             }
             out.add(o);

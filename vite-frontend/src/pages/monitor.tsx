@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { Card, CardBody } from "@heroui/card";
 import { Button } from "@heroui/button";
+import { Chip } from "@heroui/chip";
 import { Input } from "@heroui/input";
 import { Switch } from "@heroui/switch";
 import { Spinner } from "@heroui/spinner";
@@ -65,6 +66,12 @@ function Overview({ ver, settings, onChart }: {
     <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, 22rem)" }}>
       {nodes.map((n) => {
         const left = daysLeft(n.expireDate);
+        // 三网按 scope 过滤:本页只认 monitor / both。转发机页新增的目标(scope=card)
+        // 数据也在同一份 overview 里,但不能出现在这张卡片上 —— 两个页面彻底独立
+        const shown = {
+          ...n,
+          probes: (n.probes || []).filter((pb: any) => pb.scope !== "card"),
+        };
         return (
           <Card key={n.id} className="h-full w-[22rem] border border-divider">
             <CardBody className="flex h-full flex-col gap-2.5 px-3 py-3 text-xs">
@@ -83,10 +90,11 @@ function Overview({ ver, settings, onChart }: {
                 os={n.os}
                 uptime={n.uptime}
                 settings={settings}
+                mode="monitor"
               />
 
               {/* ③④⑤ 指标条 / 网速累计 / 三网 —— 和转发机页同一个组件;这里多一串历史小圆点 */}
-              <NodeStats m={n} settings={settings} mode="monitor" />
+              <NodeStats m={shown} settings={settings} mode="monitor" />
 
               {/* ⑥ 底部:曲线入口 + 到期/额度只读展示(编辑入口已搬到转发机页) */}
               <div className="mt-auto flex flex-col gap-1 pt-0.5">
@@ -182,7 +190,7 @@ function AlertSettings() {
   );
 }
 
-// 显示哪些模块:一行一个开关,保存后转发机卡片和本页总览立刻按它渲染
+// 显示哪些模块:一行一个开关,保存后只影响「监控页」总览(转发机页有自己的一套 card_* 开关)
 const SHOW_ITEMS: { key: string; label: string; hint: string }[] = [
   { key: "show_cpu", label: "CPU", hint: "CPU 百分比进度条 + 核数/负载那行小字" },
   { key: "show_mem", label: "内存", hint: "内存占用条 + 已用 / 总量" },
@@ -190,10 +198,10 @@ const SHOW_ITEMS: { key: string; label: string; hint: string }[] = [
   { key: "show_traffic", label: "流量(额度条)", hint: "本周期已用 / 额度 + 重置日" },
   { key: "show_speed", label: "网速", hint: "↓ / ↑ 实时速度那一格" },
   { key: "show_total", label: "累计", hint: "本周期 ↑ / ↓ 累计流量那一格" },
-  { key: "show_probe_delay", label: "三网延迟", hint: "上海电信 / 北京联通 / 广东移动 的延迟数值和 16 段色块" },
+  { key: "show_probe_delay", label: "三网延迟", hint: "延迟数值和 16 个历史小圆点" },
   { key: "show_probe_loss", label: "三网丢包", hint: "每个目标的丢包百分比" },
   { key: "show_uptime", label: "运行时长", hint: "卡片副行的「运行 X 天」" },
-  { key: "show_load", label: "系统负载", hint: "CPU 行小字里的 1 / 5 / 15 分钟负载(关掉只留「N 核」)" },
+  { key: "show_load", label: "系统负载", hint: "CPU 行小字里的 1 分钟负载(关掉只留「N 核」)" },
 ];
 
 function DisplaySettings({ settings, onReload }: {
@@ -215,7 +223,7 @@ function DisplaySettings({ settings, onReload }: {
     try {
       const r: any = await saveMonitorSettings({ ...f });
       if (r.code === 0) {
-        toast.success("已保存:转发机页刷新一次(或重新进页面)就按新开关显示");
+        toast.success("已保存:本页总览立刻生效(转发机页有自己的显示设置,不受影响)");
         onReload();
       } else {
         toast.error(r.msg || "保存失败");
@@ -231,7 +239,7 @@ function DisplaySettings({ settings, onReload }: {
           <div>
             <div className="text-sm">卡片上显示哪些模块</div>
             <div className="text-xs text-default-500">
-              关掉的模块在转发机卡片和本页「总览」里都不渲染(不留空白)。1.3.0 的机器没有的数据显示「—」。
+              只影响本页「总览」的卡片(转发机页的开关在转发机页右上角「⚙ 显示」里,两边独立)。关掉的模块不留空白。1.3.0 的机器没有的数据显示「—」。
             </div>
           </div>
           <Button size="sm" variant="flat" onPress={() => setF(Object.fromEntries(SHOW_ITEMS.map((it) => [it.key, "1"])))}>
@@ -265,10 +273,15 @@ function DisplaySettings({ settings, onReload }: {
 function Targets() {
   const [list, setList] = useState<any[] | null>(null);
   const [edit, setEdit] = useState<any | null>(null);
-  const load = () => getProbeTargets().then((r: any) => r.code === 0 && setList(r.data || []));
+  // 只列本页该看的:scope = monitor / both。转发机页独有的(card)不在这里出现
+  const load = () => getProbeTargets().then((r: any) => {
+    if (r.code === 0) setList((r.data || []).filter((t: any) => t.scope !== 'card'));
+  });
   useEffect(() => { load(); }, []);
   const save = async () => {
-    const r: any = await saveProbeTarget(edit);
+    // 新建的目标固定 scope=monitor(只加在监控页);编辑已有的保持原来的 scope
+    const payload = edit?.id ? { ...edit, scope: edit.scope || 'monitor' } : { ...edit, scope: 'monitor' };
+    const r: any = await saveProbeTarget(payload);
     if (r.code === 0) { toast.success("已保存,在线的转发机会自动更新"); setEdit(null); load(); } else toast.error(r.msg || "保存失败");
   };
   if (!list) return <div className="flex justify-center py-16"><Spinner /></div>;
@@ -278,11 +291,20 @@ function Targets() {
         每台转发机每 5 分钟对这些目标各测 4 次 TCP 建连。测的是建连耗时,数值通常比 ping 略高,看趋势和丢包更有用。
         需要转发机节点程序 1.2.5 及以上。
       </p>
+      <p className="text-xs text-default-500 leading-relaxed">
+        这里的目标只加在<b>监控页</b>的卡片上;转发机页的延迟目标在转发机页右上角「⚙ 显示」里加,两边互不影响。
+        标了「两页都显示」的是早期共用的目标 —— 在任意一页删除只会取消这一页,另一页保留。
+      </p>
       {list.map((t) => (
         <Card key={t.id} className="border border-divider">
           <CardBody className="flex flex-row items-center justify-between gap-2 py-2.5">
             <div className="min-w-0">
-              <div className="text-sm font-medium">{t.name}</div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm font-medium">{t.name}</span>
+                {t.scope === 'both' && (
+                  <Chip size="sm" variant="flat" color="default" className="h-4 px-1 text-[9px]">两页都显示</Chip>
+                )}
+              </div>
               <div className="text-xs text-default-500 font-mono truncate">{t.host}:{t.port}</div>
             </div>
             <div className="flex items-center gap-1.5 flex-shrink-0">
@@ -290,12 +312,18 @@ function Targets() {
                 onValueChange={async (v) => { await saveProbeTarget({ ...t, enabled: v }); load(); }} />
               <Button size="sm" variant="flat" onPress={() => setEdit({ ...t })}>编辑</Button>
               <Button size="sm" variant="flat" color="danger"
-                onPress={async () => { await deleteProbeTarget(t.id); load(); }}>删除</Button>
+                onPress={async () => {
+                  const r: any = await deleteProbeTarget(t.id, 'monitor');
+                  if (r.code === 0) {
+                    if (r.data?.demotedTo === 'card') toast.success('这条目标两页共用,已改为只在转发机页显示(没有真删)');
+                    load();
+                  } else toast.error(r.msg || '删除失败');
+                }}>删除</Button>
             </div>
           </CardBody>
         </Card>
       ))}
-      <Button color="primary" variant="flat" onPress={() => setEdit({ name: "", host: "", port: 80, enabled: true })}>添加目标</Button>
+      <Button color="primary" variant="flat" onPress={() => setEdit({ name: "", host: "", port: 80, enabled: true, scope: 'monitor' })}>添加目标</Button>
       <Modal isOpen={!!edit} onClose={() => setEdit(null)} placement="center">
         <ModalContent>
           <ModalHeader>{edit?.id ? "编辑目标" : "添加目标"}</ModalHeader>
@@ -343,6 +371,7 @@ function StatusSettings() {
           <Button size="sm" variant="flat" onPress={() => window.open(url, "_blank")}>打开</Button>
         </div>
         <p className="text-xs text-default-500">哪些转发机显示、显示什么名字,在「转发机」页每台机器的「编辑 → 监控与额度」里设。</p>
+        <p className="text-xs text-default-500">状态页上的三网延迟,和本页「延迟目标」里不是 card 专属的目标一致;和转发机卡片各自独立。</p>
       </CardBody>
     </Card>
   );
@@ -379,7 +408,7 @@ export default function MonitorPage() {
           onReload={() => { loadSettings(); setVer((v) => v + 1); }}
         />
       )}
-      <NodeMonitorModal node={chartNode} onClose={() => setChartNode(null)} />
+      <NodeMonitorModal node={chartNode} scope="monitor" onClose={() => setChartNode(null)} />
     </div>
   );
 }

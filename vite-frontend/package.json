@@ -49,6 +49,7 @@
     "@types/react-beautiful-dnd": "^13.1.8",
     "axios": "^1.11.0",
     "clsx": "2.1.1",
+    "flag-icons": "^7.6.0",
     "framer-motion": "11.18.2",
     "qrcode.react": "^4.2.0",
     "react": "18.3.1",

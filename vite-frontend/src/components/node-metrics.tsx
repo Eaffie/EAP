@@ -8,31 +8,198 @@
  * 两个页面都用这个组件,配色和阈值只有一份,不会改了一边忘了另一边。
  */
 import type { ReactNode } from "react";
+import { useState } from "react";
 
 // ==================== 地区 ====================
 
-export type RegionKey = "hk" | "jp" | "sg" | "us" | "eu";
+/**
+ * 单个国家(手填,存在 node.region)。不再用「大区」:同一个「欧洲」里德国和巴西差 200ms,
+ * 一档配色等于没配。留空 = other(🌐 + 最宽的一档),不报错。
+ * 老数据里的 eu(旧的「欧洲·其他」)读的时候按 other 处理,不用改库。
+ *
+ * 【加国家只改这里】国旗不用手写:两位 ISO 3166-1 alpha-2 代码自动拼出 regional indicator
+ * (de → 🇩🇪);只有 other 用 🌐。阈值按 tier 走,新国家挂到某个 tier 上就行。
+ */
+export type RegionTier =
+  | "HK" | "NEAR" | "KR" | "SEA" | "SAS" | "ME" | "RU" | "US" | "NA"
+  | "EUW" | "EUS" | "EUE" | "OC" | "OCF" | "SA" | "CA" | "AF" | "OTHER";
 
-/** 下拉里的五项 + 留空。sg = 新加坡/韩国/台湾,eu = 欧洲/其他 */
-export const REGION_OPTIONS: { key: RegionKey; label: string }[] = [
-  { key: "hk", label: "香港" },
-  { key: "jp", label: "日本" },
-  { key: "sg", label: "新加坡·韩国·台湾" },
-  { key: "us", label: "美国" },
-  { key: "eu", label: "欧洲·其他" },
+export type RegionDef = { code: string; name: string; tier: RegionTier; py: string };
+
+/** 按 tier 分组写,「全部」下拉的顺序就是这个顺序 */
+const group = (tier: RegionTier, rows: [string, string, string][]): RegionDef[] =>
+  rows.map(([code, name, py]) => ({ code, name, tier, py }));
+
+export const REGIONS: RegionDef[] = [
+  ...group("HK", [["hk", "香港", "xg"], ["mo", "澳门", "am"]]),
+  ...group("NEAR", [["tw", "台湾", "tw"], ["jp", "日本", "rb"]]),
+  ...group("KR", [["kr", "韩国", "hg"]]),
+  ...group("SEA", [
+    ["sg", "新加坡", "xjp"], ["my", "马来西亚", "mlxy"], ["th", "泰国", "tg"],
+    ["vn", "越南", "yn"], ["ph", "菲律宾", "flb"], ["id", "印度尼西亚", "ydnxy"],
+    ["kh", "柬埔寨", "jpz"], ["la", "老挝", "lw"], ["mm", "缅甸", "md"], ["bn", "文莱", "wl"],
+  ]),
+  ...group("SAS", [
+    ["in", "印度", "yd"], ["pk", "巴基斯坦", "bjst"], ["bd", "孟加拉", "mjl"],
+    ["lk", "斯里兰卡", "slk"], ["np", "尼泊尔", "nbe"],
+  ]),
+  ...group("ME", [
+    ["kz", "哈萨克斯坦", "hskst"], ["uz", "乌兹别克斯坦", "wzbkst"], ["ae", "阿联酋", "alq"],
+    ["sa", "沙特阿拉伯", "stalb"], ["qa", "卡塔尔", "kte"], ["il", "以色列", "ysl"],
+    ["tr", "土耳其", "tqe"], ["jo", "约旦", "yd"], ["lb", "黎巴嫩", "lbn"],
+    ["iq", "伊拉克", "ylk"], ["om", "阿曼", "am"], ["kw", "科威特", "kwt"], ["bh", "巴林", "bl"],
+  ]),
+  ...group("RU", [["ru", "俄罗斯", "els"]]),
+  ...group("US", [["us", "美国", "mg"]]),
+  ...group("NA", [["ca", "加拿大", "jnd"], ["mx", "墨西哥", "mxg"]]),
+  ...group("EUW", [
+    ["de", "德国", "dg"], ["gb", "英国", "yg"], ["nl", "荷兰", "hl"], ["fr", "法国", "fg"],
+    ["be", "比利时", "bls"], ["lu", "卢森堡", "lsb"], ["ch", "瑞士", "rs"], ["at", "奥地利", "adl"],
+    ["ie", "爱尔兰", "ael"], ["dk", "丹麦", "dm"], ["se", "瑞典", "rd"], ["no", "挪威", "nw"],
+    ["fi", "芬兰", "fl"], ["is", "冰岛", "bd"],
+  ]),
+  ...group("EUS", [
+    ["it", "意大利", "ydl"], ["es", "西班牙", "xby"], ["pt", "葡萄牙", "pt"], ["gr", "希腊", "xl"],
+  ]),
+  ...group("EUE", [
+    ["pl", "波兰", "bl"], ["cz", "捷克", "jk"], ["sk", "斯洛伐克", "slfk"], ["hu", "匈牙利", "xyl"],
+    ["ro", "罗马尼亚", "lmny"], ["bg", "保加利亚", "bljy"], ["rs", "塞尔维亚", "sewy"],
+    ["hr", "克罗地亚", "kldy"], ["si", "斯洛文尼亚", "slwny"], ["ua", "乌克兰", "wkl"],
+    ["by", "白俄罗斯", "bles"], ["lt", "立陶宛", "ltw"], ["lv", "拉脱维亚", "ltwy"],
+    ["ee", "爱沙尼亚", "asny"], ["md", "摩尔多瓦", "medw"], ["al", "阿尔巴尼亚", "aebny"],
+    ["mt", "马耳他", "met"], ["cy", "塞浦路斯", "spls"],
+  ]),
+  ...group("OC", [["au", "澳大利亚", "adly"], ["nz", "新西兰", "xll"]]),
+  ...group("OCF", [
+    ["fj", "斐济", "fj"], ["pg", "巴布亚新几内亚", "bbyxjny"],
+    ["pf", "法属波利尼西亚", "fsblnxy"], ["gu", "关岛", "gd"],
+  ]),
+  ...group("SA", [
+    ["br", "巴西", "bx"], ["ar", "阿根廷", "agt"], ["cl", "智利", "zl"], ["co", "哥伦比亚", "lbly"],
+    ["pe", "秘鲁", "ml"], ["ve", "委内瑞拉", "wnrl"], ["ec", "厄瓜多尔", "egde"],
+    ["uy", "乌拉圭", "wlg"], ["py", "巴拉圭", "blg"], ["bo", "玻利维亚", "blwy"],
+  ]),
+  ...group("CA", [
+    ["pa", "巴拿马", "bnm"], ["cr", "哥斯达黎加", "gsdlj"], ["gt", "危地马拉", "wdml"],
+    ["sv", "萨尔瓦多", "sewd"], ["do", "多米尼加", "dmnj"], ["pr", "波多黎各", "bdlg"],
+    ["jm", "牙买加", "ymj"], ["tt", "特立尼达和多巴哥", "tldnddgb"],
+  ]),
+  ...group("AF", [
+    ["za", "南非", "nf"], ["eg", "埃及", "aj"], ["ng", "尼日利亚", "nrly"], ["ke", "肯尼亚", "kny"],
+    ["ma", "摩洛哥", "mlg"], ["tn", "突尼斯", "tns"], ["dz", "阿尔及利亚", "aejly"],
+    ["gh", "加纳", "jn"], ["tz", "坦桑尼亚", "tsny"], ["sc", "塞舌尔", "sse"],
+    ["mu", "毛里求斯", "mls"], ["re", "留尼汪", "lnw"], ["mg", "马达加斯加", "mdjsj"],
+    ["mz", "莫桑比克", "msbk"], ["ao", "安哥拉", "agl"], ["na", "纳米比亚", "nmby"],
+    ["bw", "博茨瓦纳", "bcwn"], ["zm", "赞比亚", "zby"], ["cm", "喀麦隆", "kml"],
+    ["ci", "科特迪瓦", "ktdw"], ["sn", "塞内加尔", "sje"],
+  ]),
+  ...group("OTHER", [["other", "其他", "qt"]]),
 ];
 
-const REGION_FLAGS: Record<RegionKey, string> = {
-  hk: "🇭🇰",
-  jp: "🇯🇵",
-  sg: "🇸🇬",
-  us: "🇺🇸",
-  eu: "🇪🇺",
+const REGION_BY_CODE: Record<string, RegionDef> = Object.fromEntries(
+  REGIONS.map((r) => [r.code, r]),
+);
+
+/**
+ * 国旗用 flag-icons 包里的真实 SVG(4x3),不用 emoji:
+ * Windows 的 Segoe UI Emoji 不画国旗,🇺🇸 会退化成「US」两个字母。
+ * 这里把 271 个国旗 svg 作为静态资源收进来(只在用到时才下载),用图片而不是 CSS 背景:
+ * 只有 <img> 才有 onError,才能做到「加载失败就退成两位代码的小徽章」,不会出现破图。
+ */
+const FLAG_URLS = import.meta.glob("../../node_modules/flag-icons/flags/4x3/*.svg", {
+  eager: true,
+  query: "?url",
+  import: "default",
+}) as Record<string, string>;
+
+const FLAG_BY_CODE: Record<string, string> = {};
+for (const [path, url] of Object.entries(FLAG_URLS)) {
+  const m = path.match(/\/([a-z]{2})\.svg$/);
+  if (m) FLAG_BY_CODE[m[1]] = url;
+}
+
+/** 认不出的地区:内联小地球(不引图片,永远不会失败) */
+function GlobeFallback({ title, className = "" }: { title?: string; className?: string }) {
+  return (
+    <span className={`inline-flex shrink-0 items-center justify-center ${className}`} title={title} role="img" aria-label={title || "其他"}>
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
+        <circle cx="8" cy="8" r="6.2" />
+        <path d="M1.8 8h12.4M8 1.8c1.9 1.8 2.8 3.9 2.8 6.2S9.9 12.4 8 14.2C6.1 12.4 5.2 10.3 5.2 8S6.1 3.6 8 1.8z" />
+      </svg>
+    </span>
+  );
+}
+
+/**
+ * 地区国旗:宽 18px 高 13px、圆角 2px,不许把标题行撑高或换行。
+ * other / 空 / 认不出的代码 → 地球;图片加载失败 → 两位代码的小徽章。
+ */
+export function RegionFlag({
+  code,
+  title,
+  className = "",
+}: {
+  code?: string | null;
+  title?: string;
+  className?: string;
+}) {
+  const c = (code || "").trim().toLowerCase();
+  const name = title || REGION_BY_CODE[c]?.name || "未设置";
+  const [broken, setBroken] = useState(false);
+
+  // other / 空 / 非法代码:没有对应国旗,画地球
+  if (!c || c === "other" || !/^[a-z]{2}$/.test(c)) {
+    return <GlobeFallback title={name} className={className} />;
+  }
+
+  const url = FLAG_BY_CODE[c];
+  if (!url || broken) {
+    // 兜底:两位代码的小徽章,尺寸和国旗完全一致,标题行高度不变
+    return (
+      <span
+        className={`inline-flex h-[13px] w-[18px] shrink-0 items-center justify-center rounded-[2px] bg-default-200 text-[8px] font-semibold uppercase leading-none text-default-600 ${className}`}
+        title={name}
+        role="img"
+        aria-label={name}
+      >
+        {c}
+      </span>
+    );
+  }
+
+  return (
+    <img
+      src={url}
+      alt={name}
+      title={name}
+      draggable={false}
+      onError={() => setBroken(true)}
+      className={`h-[13px] w-[18px] shrink-0 rounded-[2px] object-cover ring-1 ring-black/10 ${className}`}
+      style={{ display: "inline-block" }}
+    />
+  );
+}
+
+/** 兼容老值:eu(旧的「欧洲·其他」)→ other;认不出/为空 → other */
+export const normalizeRegion = (region?: string | null): string => {
+  const k = (region || "").trim().toLowerCase();
+  if (k === "eu") return "other";
+  return REGION_BY_CODE[k] ? k : "other";
 };
 
-/** 卡片左上角的国旗;没填地区用 🌐 */
-export const regionFlag = (region?: string | null): string =>
-  REGION_FLAGS[((region || "").toLowerCase() as RegionKey)] || "🌐";
+/** 地区代码(给 RegionFlag 用);没填 = 空串 */
+export const regionCode = (region?: string | null): string => {
+  const k = (region || "").trim().toLowerCase();
+  if (!k || k === "eu") return k === "eu" ? "other" : "";
+  return REGION_BY_CODE[k] ? k : "";
+};
+
+/** 中文名,给下拉和 title 用;没填 = 未设置 */
+export const regionLabel = (region?: string | null): string => {
+  const k = (region || "").trim().toLowerCase();
+  if (!k) return "未设置";
+  return REGION_BY_CODE[k === "eu" ? "other" : k]?.name || "未设置";
+};
 
 export const COLOR_GREEN = "#22c55e";
 export const COLOR_DEEP_GREEN = "#059669";
@@ -40,20 +207,40 @@ export const COLOR_YELLOW = "#eab308";
 export const COLOR_ORANGE = "#f97316";
 export const COLOR_RED = "#ef4444";
 
-/** 延迟分档(毫秒):[绿上界, 黄上界, 橙上界],超过橙上界 = 红 */
-const DELAY_STEPS: Record<RegionKey, [number, number, number]> = {
-  hk: [50, 100, 160],
-  jp: [60, 110, 170],
-  sg: [80, 140, 200],
-  us: [150, 230, 310],
-  eu: [220, 300, 380],
+/**
+ * 延迟分档(毫秒):[绿上界, 黄上界, 橙上界],超过橙上界 = 红。
+ * 不是按物理距离算的,是按「这类地方的好线路平时能跑到多少」定的:
+ * 线路烂的地方(巴西/非洲)绿档给得很宽,否则好机器也永远显示橙色。
+ */
+const TIER_STEPS: Record<RegionTier, [number, number, number]> = {
+  HK: [60, 110, 170],
+  NEAR: [75, 125, 185],
+  KR: [80, 130, 190],
+  SEA: [100, 160, 220],
+  SAS: [130, 200, 280],
+  ME: [170, 250, 330],
+  RU: [155, 235, 315],
+  US: [180, 260, 340],
+  NA: [210, 290, 370],
+  EUW: [210, 290, 370],
+  EUS: [220, 300, 380],
+  EUE: [225, 305, 385],
+  OC: [180, 260, 340],
+  OCF: [230, 310, 390],
+  SA: [310, 390, 470],
+  CA: [250, 330, 410],
+  AF: [300, 380, 460],
+  OTHER: [240, 320, 400],
 };
+
+/** 某个地区用哪一档阈值(认不出 → OTHER) */
+export const tierSteps = (region?: string | null): [number, number, number] =>
+  TIER_STEPS[REGION_BY_CODE[normalizeRegion(region)]?.tier || "OTHER"];
 
 /** 延迟数值和色块用同一个函数,保证颜色一致 */
 export const delayColor = (avg: number | null | undefined, region?: string | null): string => {
   if (avg == null || !isFinite(avg)) return COLOR_RED;
-  const key = (region || "").toLowerCase() as RegionKey;
-  const steps = DELAY_STEPS[key] || DELAY_STEPS.eu;
+  const steps = tierSteps(region);
   if (avg < steps[0]) return COLOR_GREEN;
   if (avg <= steps[1]) return COLOR_YELLOW;
   if (avg <= steps[2]) return COLOR_ORANGE;
@@ -66,8 +253,7 @@ export const delayColor = (avg: number | null | undefined, region?: string | nul
  */
 export const delayLevel = (avg: number | null | undefined, region?: string | null): 0 | 1 | 2 | 3 => {
   if (avg == null || !isFinite(avg)) return 3;
-  const key = (region || "").toLowerCase() as RegionKey;
-  const steps = DELAY_STEPS[key] || DELAY_STEPS.eu;
+  const steps = tierSteps(region);
   if (avg < steps[0]) return 0;
   if (avg <= steps[1]) return 1;
   if (avg <= steps[2]) return 2;
@@ -132,6 +318,27 @@ export const fmtGb = (bytes: number) => {
   if (gb >= 0.1) return `${gb.toFixed(1)} GB`;
   if (gb >= 0.01) return `${gb.toFixed(2)} GB`;
   return "0 GB";
+};
+
+/** 字节 → 数字(不带单位),计量单位统一成 G:47 / 0.6 / 800 */
+const gbNum = (bytes: number): string => {
+  const gb = bytes / 1024 ** 3;
+  return gb >= 10 ? gb.toFixed(0) : gb.toFixed(1);
+};
+
+/**
+ * 字节 → 「5.5G」这种一格内放得下的短格式(两位数列布局用)。
+ * 和 fmtGb 分开:fmtGb 的输出带空格 + GB,老地方还在用,别改。
+ */
+export const fmtG = (bytes?: number | null): string => {
+  if (bytes == null) return "—";
+  return `${gbNum(bytes)}G`;
+};
+
+/** 只给数字不带 G(「0.6/3.8G」里前面那个) */
+export const fmtGNum = (bytes?: number | null): string => {
+  if (bytes == null) return "—";
+  return gbNum(bytes);
 };
 
 /** 开机时长(秒)→「18 天」/「7 小时」 */
@@ -215,7 +422,8 @@ export function OsIcon({ os, className = "" }: { os?: string | null; className?:
 // ==================== 数据类型 ====================
 
 export type ProbePoint = { avg: number | null; loss: number };
-export type MonitorProbe = { targetId: number; name: string; avg: number | null; loss: number | null };
+/** scope: monitor 只在监控页 / card 只在转发机页 / both 两边都有(前端按页面过滤) */
+export type MonitorProbe = { targetId: number; name: string; avg: number | null; loss: number | null; scope?: string | null };
 
 /** /monitor/overview 单个元素的形状(只列卡片用到的字段) */
 export type MonitorNode = {
@@ -253,52 +461,73 @@ type Settings = Record<string, string> | null | undefined;
 
 // ==================== 指标行 ====================
 
+/**
+ * 一格指标(两列布局里占半宽):label + 百分比 / 细条 / 一行小字。
+ * 三行结构固定,没数据时用占位条 + 「—」,和高低对齐的另一格一样高。
+ * 宽度只有半张卡,所以全部 whitespace-nowrap,小字也压到 10px。
+ */
 function MetricRow({ label, pct, detail }: { label: string; pct: number | null; detail?: string | null }) {
-  if (pct == null) {
-    // 没数据(M.1.3.0 / 没上报):整行一个「—」,不留空条;流量这种「没有百分比但有说明」的要把小字留着
-    return (
-      <div>
-        <div className="flex items-baseline justify-between gap-2 whitespace-nowrap">
-          <span className="text-[11px] text-default-500">{label}</span>
-          <span className="text-[11px] text-default-400">—</span>
-        </div>
-        {detail ? (
-          <div className="mt-0.5 truncate whitespace-nowrap text-[10px] text-default-400" title={detail}>
-            {detail}
-          </div>
-        ) : null}
-      </div>
-    );
-  }
-  const v = Math.max(0, Math.min(100, pct));
+  const v = pct == null ? null : Math.max(0, Math.min(100, pct));
   return (
-    <div>
+    <div className="min-w-0">
       <div className="flex items-baseline justify-between gap-2 whitespace-nowrap">
         <span className="text-[11px] text-default-500">{label}</span>
-        <span className="text-[11px] font-mono tabular-nums">{v.toFixed(1)}%</span>
+        <span className="text-[11px] font-mono tabular-nums">
+          {v == null ? "—" : `${v.toFixed(1)}%`}
+        </span>
       </div>
-      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-default-200">
-        <div className="h-full rounded-full" style={{ width: `${v}%`, backgroundColor: barColor(v) }} />
-      </div>
-      <div className="mt-0.5 truncate whitespace-nowrap text-[10px] text-default-400" title={detail || undefined}>
+      {v == null ? (
+        // 没数据(M.1.3.0 / 没上报):留一条灰条占高度,两个格子才对齐
+        <div className="mt-1 h-1.5 w-full rounded-full bg-default-100" />
+      ) : (
+        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-default-200">
+          <div className="h-full rounded-full" style={{ width: `${v}%`, backgroundColor: barColor(v) }} />
+        </div>
+      )}
+      <div className="mt-0.5 truncate whitespace-nowrap text-[10px] tabular-nums text-default-400" title={detail || undefined}>
         {detail || "—"}
       </div>
     </div>
   );
 }
 
-/** 一排历史采样点(监控页用):小实心圆,间距 4px、无边框 */
-function HistoryDots({ points, color }: { points: ProbePoint[]; color: (p: ProbePoint) => string }) {
+/** 一排历史采样点:转发机卡片 10 个 4px/2px,监控页 16 个 5px/4px —— 都靠右、不换行 */
+function HistoryDots({
+  points,
+  color,
+  count,
+  size,
+  gap,
+}: {
+  points: ProbePoint[];
+  color: (p: ProbePoint) => string;
+  count: number;
+  size: number;
+  gap: number;
+}) {
+  const shown = points.slice(-count);
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
-      {points.map((p, i) => (
-        <span key={i} className="h-[5px] w-[5px] shrink-0 rounded-full" style={{ backgroundColor: color(p) }} />
+    <div className="flex min-w-0 flex-1 items-center justify-end overflow-hidden" style={{ gap }}>
+      {shown.map((p, i) => (
+        <span
+          key={i}
+          className="shrink-0 rounded-full"
+          style={{ width: size, height: size, backgroundColor: color(p) }}
+        />
       ))}
     </div>
   );
 }
 
-type StatsMode = "card" | "monitor";
+type StatsMode = "card" | "monitor" | "status";
+
+/**
+ * 显示开关的 key 前缀:
+ *   card    → card_*(转发机页自己一套)
+ *   monitor → show_*(监控页 / 状态页)
+ * 两套互不影响:监控页关掉 CPU,转发机卡片照样显示。
+ */
+const prefixOf = (mode: StatsMode) => (mode === "card" ? "card_" : "show_");
 
 /** 圆点颜色:有数据就按延迟档位上色(快=绿),只有没数据才灰 */
 const dotColor = (avg: number | null, region?: string | null): string => {
@@ -309,8 +538,9 @@ const dotColor = (avg: number | null, region?: string | null): string => {
 /**
  * 监控数据区:指标条 + 网速/累计两格 + 三网一行。
  * m 为 null = 没拉到监控数据 → 整个区域不渲染(卡片上没有这一块,也不会报错)。
- * mode=card   转发机卡片:三网只有 圆点+运营商+延迟+丢包 三行,没有历史色块
- * mode=monitor 监控页:同一行多一串历史小圆点
+ * mode=card    转发机卡片:三网每行 圆点+运营商+延迟+【10 个历史小圆点】+丢包
+ * mode=monitor 监控页:同样一行,历史圆点 16 个(5px)
+ * mode=status  公开状态页:和 card 一样 10 个圆点,但读 show_* 开关
  */
 export function NodeStats({
   m,
@@ -323,6 +553,7 @@ export function NodeStats({
 }) {
   if (!m) return null;
 
+  const p = prefixOf(mode);
   const region = m.region;
   const cpu = num(m.cpu);
   const mem = num(m.mem);
@@ -335,58 +566,47 @@ export function NodeStats({
   const quota = quotaGb ? quotaGb * 1024 ** 3 : 0;
   const trafficPct = quota > 0 ? Math.min(100, (used / quota) * 100) : null;
   const diskPct = diskUsed != null && diskTotal ? Math.min(100, (diskUsed / diskTotal) * 100) : null;
-  const reset = `${String(new Date().getMonth() + 1).padStart(2, "0")}/${String(m.resetDay || 1).padStart(2, "0")} 重置`;
+  const resetShort = `${String(new Date().getMonth() + 1).padStart(2, "0")}/${String(m.resetDay || 1).padStart(2, "0")}`;
 
-  const showCpu = isShown(settings, "show_cpu");
-  const showMem = isShown(settings, "show_mem");
-  const showDisk = isShown(settings, "show_disk");
-  const showTraffic = isShown(settings, "show_traffic");
-  const showSpeed = isShown(settings, "show_speed");
-  const showTotal = isShown(settings, "show_total");
-  const showDelay = isShown(settings, "show_probe_delay");
-  const showLoss = isShown(settings, "show_probe_loss");
-  const showLoad = isShown(settings, "show_load");
+  const showCpu = isShown(settings, p + "cpu");
+  const showMem = isShown(settings, p + "mem");
+  const showDisk = isShown(settings, p + "disk");
+  const showTraffic = isShown(settings, p + "traffic");
+  const showSpeed = isShown(settings, p + "speed");
+  const showTotal = isShown(settings, p + "total");
+  const showDelay = isShown(settings, p + "probe_delay");
+  const showLoss = isShown(settings, p + "probe_loss");
+  const showLoad = isShown(settings, p + "load");
 
+  // 两列布局,小字必须短:CPU「N核 · 1 5 15 分钟负载」(空格分隔,省宽度),内存/硬盘「已用/总量G」,流量带重置日
   const cpuDetail = cores != null
-    ? showLoad
-      ? `${cores} 核 · 负载 ${(l1 ?? 0).toFixed(2)}, ${(l5 ?? 0).toFixed(2)}, ${(l15 ?? 0).toFixed(2)}`
-      : `${cores} 核`
+    ? `${cores}核${showLoad && l1 != null ? ` · ${l1.toFixed(2)} ${(l5 ?? 0).toFixed(2)} ${(l15 ?? 0).toFixed(2)}` : ""}`
     : null;
+  const memDetail = memUsed != null && memTotal ? `${fmtGNum(memUsed)}/${fmtG(memTotal)}` : null;
+  const diskDetail = diskUsed != null && diskTotal ? `${fmtGNum(diskUsed)}/${fmtG(diskTotal)}` : null;
+  const trafficDetail = quota > 0
+    ? `${fmtGNum(used)}/${quotaGb}G · ${resetShort}`
+    : `不限 · ${fmtG(used)} · ${resetShort}`;
 
   const anyMetric = showCpu || showMem || showDisk || showTraffic;
   const anyBlock = showSpeed || showTotal;
   const anyProbe = showDelay || showLoss;
   const probes = m.probes || [];
   const hist = m.probeHistory || {};
+  // 转发机卡片 / 状态页:小一号、只要最近 10 个;监控页保持 16 个
+  const dotCount = mode === "monitor" ? 16 : 10;
+  const dotSize = mode === "monitor" ? 5 : 4;
+  const dotGap = mode === "monitor" ? 4 : 2;
 
   return (
     <div className="space-y-2.5">
       {anyMetric && (
-        <div className="space-y-2">
+        // 两列一行:CPU | 内存,硬盘 | 流量。每格定宽一半,永远不换行,比竖排四行省一半高度
+        <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2">
           {showCpu && <MetricRow label="CPU" pct={cpu} detail={cpuDetail} />}
-          {showMem && (
-            <MetricRow
-              label="内存"
-              pct={mem}
-              detail={memUsed != null && memTotal ? `${fmtGb(memUsed)} / ${fmtGb(memTotal)}` : null}
-            />
-          )}
-          {showDisk && (
-            <MetricRow
-              label="硬盘"
-              pct={diskPct}
-              detail={diskUsed != null && diskTotal ? `${fmtGb(diskUsed)} / ${fmtGb(diskTotal)}` : null}
-            />
-          )}
-          {showTraffic && (
-            <MetricRow
-              label="流量"
-              pct={trafficPct}
-              detail={quota > 0
-                ? `${fmtGb(used)} / ${quotaGb} GB · ${reset}`
-                : `不限额度 · 已用 ${fmtGb(used)} · ${reset}`}
-            />
-          )}
+          {showMem && <MetricRow label="内存" pct={mem} detail={memDetail} />}
+          {showDisk && <MetricRow label="硬盘" pct={diskPct} detail={diskDetail} />}
+          {showTraffic && <MetricRow label="流量" pct={trafficPct} detail={trafficDetail} />}
         </div>
       )}
 
@@ -420,40 +640,51 @@ export function NodeStats({
           ) : (
             <>
               {mode === "monitor" && <div className="text-[10px] text-default-500">延迟</div>}
-              {probes.map((p) => {
+              {probes.map((pb) => {
                 // 历史不够(刚上线的机器)就至少拿最新的一个点画一个点
-                const pts: ProbePoint[] = (hist[String(p.targetId)] || []).length > 0
-                  ? hist[String(p.targetId)]
-                  : [{ avg: p.avg, loss: p.loss ?? 0 }];
-                const dLv = delayLevel(p.avg, region);
-                const lLv = lossLevel(p.loss);
+                const pts: ProbePoint[] = (hist[String(pb.targetId)] || []).length > 0
+                  ? hist[String(pb.targetId)]
+                  : [{ avg: pb.avg, loss: pb.loss ?? 0 }];
+                const dLv = delayLevel(pb.avg, region);
+                const lLv = lossLevel(pb.loss);
                 return (
-                  <div key={p.targetId} className="flex items-center gap-1.5 whitespace-nowrap">
+                  <div
+                    key={pb.targetId}
+                    className="flex items-center gap-1.5 whitespace-nowrap"
+                    // 整行 hover 就能看到这串圆点是什么(卡片上没地方写「每 5 分钟一个」)
+                    title={mode === "monitor" ? undefined : "最近 10 次采样(约 50 分钟)"}
+                  >
                     <span
                       className="h-1.5 w-1.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: dotColor(p.avg, region) }}
+                      style={{ backgroundColor: dotColor(pb.avg, region) }}
                     />
-                    <span className="w-12 shrink-0 truncate text-[11px] text-default-500" title={p.name}>
-                      {p.name}
+                    <span className="w-12 shrink-0 truncate text-[11px] text-default-500" title={pb.name}>
+                      {pb.name}
                     </span>
                     {showDelay ? (
                       <span
                         className="w-[3.2rem] shrink-0 text-right font-mono text-[13px] tabular-nums"
                         style={{ color: levelColor(dLv) }}
                       >
-                        {p.avg == null ? "不通" : `${Math.round(p.avg)} ms`}
+                        {pb.avg == null ? "不通" : `${Math.round(pb.avg)} ms`}
                       </span>
                     ) : null}
-                    {mode === "monitor" && (
-                      <HistoryDots points={pts} color={(pt) => dotColor(pt.avg, region)} />
+                    {showDelay && (
+                      <HistoryDots
+                        points={pts}
+                        color={(pt) => dotColor(pt.avg, region)}
+                        count={dotCount}
+                        size={dotSize}
+                        gap={dotGap}
+                      />
                     )}
                     {showLoss ? (
                       <span
                         className="w-[3.4rem] shrink-0 text-right font-mono text-[13px] tabular-nums"
                         style={{ color: levelColor(lLv) }}
-                        title={p.loss == null ? undefined : `丢包 ${p.loss}%`}
+                        title={pb.loss == null ? undefined : `丢包 ${pb.loss}%`}
                       >
-                        {`丢包 ${Math.round(p.loss || 0)}%`}
+                        {`丢包 ${Math.round(pb.loss || 0)}%`}
                       </span>
                     ) : null}
                   </div>
@@ -481,9 +712,7 @@ export function NodeTitle({
 }) {
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1.5">
-      <span className="shrink-0 text-sm leading-none" title={`地区:${region || "未设置"}`}>
-        {regionFlag(region)}
-      </span>
+      <RegionFlag code={regionCode(region)} title={`地区:${regionLabel(region)}`} />
       <span
         className={`h-2 w-2 shrink-0 rounded-full ${online ? "bg-success" : "bg-danger"}`}
         title={online ? "在线" : "离线"}
@@ -498,6 +727,7 @@ export function NodeTitle({
 /**
  * 副行:IPv4(+N) · IPv6 · 系统图标 · 运行 X 天。
  * v4 和 v6 放同一行;放不下只截这一段(省略号 + title 看全量),图标和运行时长不换行。
+ * 公开状态页不传 ip(隐私),这时只画系统图标和运行时长。
  */
 export function NodeSubLine({
   ip,
@@ -506,32 +736,36 @@ export function NodeSubLine({
   os,
   uptime,
   settings,
+  mode = "card",
   title,
 }: {
-  ip: string;
+  ip?: string | null;
   extra?: number;
   ipv6?: string | null;
   os?: string | null;
   uptime?: number | null;
   settings: Settings;
+  mode?: StatsMode;
   title?: string;
 }) {
-  const addr = `${ip || "—"}${extra > 0 ? ` +${extra}` : ""}${ipv6 ? ` · ${ipv6}` : ""}`;
+  const addr = ip
+    ? `${ip}${extra > 0 ? ` +${extra}` : ""}${ipv6 ? ` · ${ipv6}` : ""}`
+    : "";
   return (
     <div
       className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-[10px] text-default-500"
-      title={title || addr}
+      title={title || addr || undefined}
     >
-      <span className="min-w-0 truncate font-mono">{addr}</span>
+      {addr ? <span className="min-w-0 truncate font-mono">{addr}</span> : null}
       {os ? (
         <>
-          <span className="shrink-0 text-default-300">·</span>
+          {addr ? <span className="shrink-0 text-default-300">·</span> : null}
           <span className="shrink-0" title={os}><OsIcon os={os} className="h-3.5 w-3.5" /></span>
         </>
       ) : null}
-      {isShown(settings, "show_uptime") && uptime != null ? (
+      {isShown(settings, prefixOf(mode) + "uptime") && uptime != null ? (
         <>
-          <span className="shrink-0 text-default-300">·</span>
+          {(addr || os) ? <span className="shrink-0 text-default-300">·</span> : null}
           <span className="shrink-0">运行 {fmtUptime(uptime)}</span>
         </>
       ) : null}

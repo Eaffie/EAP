@@ -86,8 +86,11 @@ public class MonitorController {
         List<Map<String, Object>> nodeRows = jdbc.queryForList("SELECT version FROM node WHERE id = ?", nodeId);
         String version = nodeRows.isEmpty() || nodeRows.get(0).get("version") == null ? null : nodeRows.get(0).get("version").toString();
 
-        List<Map<String, Object>> targets = jdbc.queryForList(
-                "SELECT id, name FROM monitor_probe_target ORDER BY sort, id");
+        // 指定 scope 时只给这个页面该看的目标(scope 相同或 both);不指定 = 全部(曲线弹窗老调用)
+        String scope = params.get("scope") == null ? "" : params.get("scope").toString();
+        List<Map<String, Object>> targets = (scope.equals("monitor") || scope.equals("card"))
+                ? jdbc.queryForList("SELECT id, name FROM monitor_probe_target WHERE scope IN (?, 'both') ORDER BY sort, id", scope)
+                : jdbc.queryForList("SELECT id, name FROM monitor_probe_target ORDER BY sort, id");
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT target_id targetId, ts - MOD(ts, ?) ts, ROUND(AVG(avg_ms),1) avg, ROUND(AVG(loss),1) loss FROM monitor_probe " +
                         "WHERE node_id = ? AND gran = ? AND ts >= ? GROUP BY target_id, ts - MOD(ts, ?) ORDER BY 2",
@@ -133,8 +136,8 @@ public class MonitorController {
                 settings.set(k, v);
             }
         }
-        // 卡片「显示哪些模块」:10 个布尔开关,统一存 "1"/"0"
-        for (String k : MonitorSettings.SHOW_KEYS) {
+        // 卡片「显示哪些模块」:两套布尔开关(监控页 show_* / 转发机页 card_*)统一存 "1"/"0"
+        for (String k : MonitorSettings.TOGGLE_KEYS) {
             if (p.containsKey(k)) {
                 Object v = p.get(k);
                 String s = v == null ? "" : v.toString().trim();
@@ -223,11 +226,21 @@ public class MonitorController {
         return R.ok(overviewService.build(false));
     }
 
+    /**
+     * 延迟目标列表(全部,带 scope)。前端按页面各自过滤:
+     * 监控页只要 monitor / both,转发机页只要 card / both。
+     */
     @RequireRole
     @PostMapping("/targets/list")
     public R targets() {
         return R.ok(jdbc.queryForList(
-                "SELECT id, name, host, port, enabled, sort FROM monitor_probe_target ORDER BY sort, id"));
+                "SELECT id, name, host, port, enabled, sort, scope FROM monitor_probe_target ORDER BY sort, id"));
+    }
+
+    /** scope 只认三个值,其它一律按 both(老前端不传 scope 时的行为) */
+    private static String normalizeScope(Object v) {
+        String s = v == null ? "" : v.toString().trim().toLowerCase();
+        return s.equals("monitor") || s.equals("card") ? s : "both";
     }
 
     @RequireRole
@@ -251,26 +264,51 @@ public class MonitorController {
             return R.err("端口范围 1-65535");
         }
         int enabled = Boolean.FALSE.equals(p.get("enabled")) || "0".equals(String.valueOf(p.get("enabled"))) ? 0 : 1;
+        String scope = normalizeScope(p.get("scope"));
         Object id = p.get("id");
         if (id == null || id.toString().isEmpty()) {
             Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM monitor_probe_target", Integer.class);
             if (count != null && count >= 20) {
                 return R.err("最多 20 个目标");
             }
-            jdbc.update("INSERT INTO monitor_probe_target (name, host, port, enabled, sort) VALUES (?,?,?,?,?)",
-                    name, host, port, enabled, count == null ? 0 : count + 1);
+            jdbc.update("INSERT INTO monitor_probe_target (name, host, port, enabled, sort, scope) VALUES (?,?,?,?,?,?)",
+                    name, host, port, enabled, count == null ? 0 : count + 1, scope);
         } else {
-            jdbc.update("UPDATE monitor_probe_target SET name=?, host=?, port=?, enabled=? WHERE id=?",
-                    name, host, port, enabled, Long.parseLong(id.toString()));
+            // 编辑时没传 scope = 不改(只改名字/地址那种);传了就按新的写
+            if (p.get("scope") == null) {
+                jdbc.update("UPDATE monitor_probe_target SET name=?, host=?, port=?, enabled=? WHERE id=?",
+                        name, host, port, enabled, Long.parseLong(id.toString()));
+            } else {
+                jdbc.update("UPDATE monitor_probe_target SET name=?, host=?, port=?, enabled=?, scope=? WHERE id=?",
+                        name, host, port, enabled, scope, Long.parseLong(id.toString()));
+            }
         }
         probeService.pushAllOnline();
         return R.ok();
     }
 
+    /**
+     * 删除延迟目标 —— 但两边共用的(both)不能从一边真删,否则另一边也少了这一行。
+     * 传了 from=monitor/card 且目标当前是 both:不删,改成另一边独占。
+     * 没传 from(老前端/脚本)或者不是 both:真删(连带历史数据)。
+     */
     @RequireRole
     @PostMapping("/targets/delete")
     public R deleteTarget(@RequestBody Map<String, Object> p) {
         long id = Long.parseLong(String.valueOf(p.get("id")));
+        String from = p.get("from") == null ? "" : p.get("from").toString().trim().toLowerCase();
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT scope FROM monitor_probe_target WHERE id = ?", id);
+        if (rows.isEmpty()) {
+            return R.ok();
+        }
+        Object sc = rows.get(0).get("scope");
+        String scope = sc == null ? "both" : sc.toString();
+        if ("both".equals(scope) && (from.equals("monitor") || from.equals("card"))) {
+            String keep = from.equals("monitor") ? "card" : "monitor";
+            jdbc.update("UPDATE monitor_probe_target SET scope = ? WHERE id = ?", keep, id);
+            probeService.pushAllOnline();
+            return R.ok(Map.of("demotedTo", keep));
+        }
         jdbc.update("DELETE FROM monitor_probe_target WHERE id = ?", id);
         jdbc.update("DELETE FROM monitor_probe WHERE target_id = ?", id);
         probeService.pushAllOnline();

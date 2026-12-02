@@ -88,6 +88,10 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
     @Resource
     ViteConfigService viteConfigService;
 
+    /** 地区被选次数(下拉「常用」排序用);记录失败不影响保存转发机 */
+    @Resource
+    private com.admin.monitor.RegionUsage regionUsage;
+
 
     // ========== 公共接口实现 ==========
 
@@ -174,9 +178,9 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
         //       null = 前端没传(不改),空串 = 清空(额度空串 = 不限)。
         boolean regionGiven = nodeUpdateDto.getRegion() != null;
         String region = regionGiven ? nodeUpdateDto.getRegion().trim().toLowerCase() : null;
-        if (regionGiven && !region.isEmpty()
-                && !java.util.Set.of("hk", "jp", "sg", "us", "eu").contains(region)) {
-            return R.err("地区只能是 hk / jp / sg / us / eu,或留空");
+        // 22 个单国代码(other = 兜底);老的 eu 不再接受,前端读的时候按 other 处理
+        if (regionGiven && !region.isEmpty() && !com.admin.monitor.RegionUsage.isValid(region)) {
+            return R.err("地区代码不合法:只接受两位国家代码(如 de / us / jp)或 other,留空表示不设置");
         }
         boolean expireGiven = nodeUpdateDto.getExpireDate() != null;
         java.time.LocalDate expireDate = null;
@@ -286,6 +290,15 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
                 meta.set(Node::getPublicName, publicName == null || publicName.isEmpty() ? null : publicName);
             }
             this.update(meta);
+
+            // 地区下拉的「常用」排序:只有这次真的换了地区才 +1。
+            // node 是更新前从库里读出来的,拿它比 → 反复保存但地区没动不会刷权重。
+            if (regionGiven) {
+                String next = region.isEmpty() ? null : region;
+                if (!Objects.equals(next, node.getRegion())) {
+                    regionUsage.bump(next);
+                }
+            }
         }
 
         // 更新隧道入口ip

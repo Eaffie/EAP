@@ -51,7 +51,7 @@ function ChartBox({ title, children }: { title: string; children: React.ReactNod
   );
 }
 
-export default function NodeMonitorModal({ node, onClose }: { node: any | null; onClose: () => void }) {
+export default function NodeMonitorModal({ node, scope, onClose }: { node: any | null; scope?: "monitor" | "card"; onClose: () => void }) {
   const [range, setRange] = useState<Range>("24h");
   const [loading, setLoading] = useState(false);
   const [points, setPoints] = useState<any[]>([]);
@@ -76,11 +76,11 @@ export default function NodeMonitorModal({ node, onClose }: { node: any | null; 
       })
       .catch(() => alive && setError("获取失败"))
       .finally(() => alive && setLoading(false));
-    getNodeProbes(node.id, range)
+    getNodeProbes(node.id, range, scope)
       .then((res: any) => alive && res.code === 0 && setProbe(res.data))
       .catch(() => {});
     return () => { alive = false; };
-  }, [node?.id, range]);
+  }, [node?.id, range, scope]);
 
   const C = {
     primary: themeColor("primary", "#7b5cff"),

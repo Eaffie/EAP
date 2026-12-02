@@ -41,7 +41,8 @@ export const enableNodeIpv6 = (nodeId: number) => Network.post("/node/enable-ipv
 export const disableNodeIpv6 = (nodeId: number) => Network.post("/node/disable-ipv6", { nodeId });
 // 监控:转发机历史曲线
 export const getNodeMetrics = (nodeId: number, range: string) => Network.post("/monitor/metrics", { nodeId, range });
-export const getNodeProbes = (nodeId: number, range: string) => Network.post("/monitor/probes", { nodeId, range });
+export const getNodeProbes = (nodeId: number, range: string, scope?: "monitor" | "card") =>
+  Network.post("/monitor/probes", scope ? { nodeId, range, scope } : { nodeId, range });
 export const getMonitorOverview = () => Network.post("/monitor/overview");
 export const getMonitorSettings = () => Network.post("/monitor/settings/get");
 export const saveMonitorSettings = (data: any) => Network.post("/monitor/settings/save", data);
@@ -49,7 +50,10 @@ export const testMonitorTelegram = () => Network.post("/monitor/settings/test");
 export const saveNodeMeta = (data: any) => Network.post("/monitor/meta/save", data);
 export const getProbeTargets = () => Network.post("/monitor/targets/list");
 export const saveProbeTarget = (data: any) => Network.post("/monitor/targets/save", data);
-export const deleteProbeTarget = (id: number) => Network.post("/monitor/targets/delete", { id });
+export const deleteProbeTarget = (id: number, from?: "monitor" | "card") =>
+  Network.post("/monitor/targets/delete", from ? { id, from } : { id });
+/** 地区下拉「常用」:每个国家被选过几次 */
+export const getRegionUsage = () => Network.post("/node/region-usage");
 export const getNodeInstallCommand = (id: number) => Network.post("/node/install", { id });
 export const checkNodeStatus = (nodeId?: number) => {
   const params = nodeId ? { nodeId } : {};

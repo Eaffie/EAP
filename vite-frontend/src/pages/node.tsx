@@ -6,7 +6,7 @@ import { Textarea } from "@heroui/input";
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from "@heroui/modal";
 import { Chip } from "@heroui/chip";
 import { Switch } from "@heroui/switch";
-import { Autocomplete, AutocompleteItem } from "@heroui/autocomplete";
+import { Autocomplete, AutocompleteItem, AutocompleteSection } from "@heroui/autocomplete";
 import { Select, SelectItem } from "@heroui/select";
 import { Dropdown, DropdownTrigger, DropdownMenu, DropdownItem } from "@heroui/dropdown";
 import { RadioGroup, Radio } from "@heroui/radio";
@@ -18,6 +18,7 @@ import axios from 'axios';
 import NodeMonitorModal from "@/components/node-monitor";
 import {
   NodeStats, NodeTitle, NodeSubLine,
+  RegionFlag, REGIONS, regionCode, regionLabel,
   type MonitorNode,
 } from "@/components/node-metrics";
 
@@ -46,7 +47,12 @@ import {
   getDnsZones,
   pointDnsRecord,
   getMonitorOverview,
-  getMonitorSettings
+  getMonitorSettings,
+  saveMonitorSettings,
+  getProbeTargets,
+  saveProbeTarget,
+  deleteProbeTarget,
+  getRegionUsage
 } from "@/api";
 
 interface Node {
@@ -129,6 +135,20 @@ interface NodeForm {
   publicName: string;   // '' = 用转发机名
 }
 
+/** 转发机页「显示设置」的 10 个开关(card_* 前缀,和监控页的 show_* 是两套) */
+const CARD_SHOW_ITEMS: { key: string; label: string; hint: string }[] = [
+  { key: 'card_cpu', label: 'CPU', hint: 'CPU 百分比进度条 + 核数/负载那行小字' },
+  { key: 'card_mem', label: '内存', hint: '内存占用条 + 已用 / 总量' },
+  { key: 'card_disk', label: '硬盘', hint: '根分区占用条 + 已用 / 总量' },
+  { key: 'card_traffic', label: '流量(额度条)', hint: '本周期已用 / 额度 + 重置日' },
+  { key: 'card_speed', label: '网速', hint: '↓ / ↑ 实时速度那一格' },
+  { key: 'card_total', label: '累计', hint: '本周期 ↑ / ↓ 累计流量那一格' },
+  { key: 'card_probe_delay', label: '三网延迟', hint: '延迟数值 + 最近 10 个历史小圆点' },
+  { key: 'card_probe_loss', label: '三网丢包', hint: '每个目标的丢包百分比' },
+  { key: 'card_uptime', label: '运行时长', hint: '卡片副行的「运行 X 天」' },
+  { key: 'card_load', label: '系统负载', hint: 'CPU 行小字里的 1 / 5 / 15 分钟负载(关掉只留「N 核」)' },
+];
+
 export default function NodePage() {
   const [nodeList, setNodeList] = useState<Node[]>([]);
   // 建了协议的机器 id。没协议时 sing-box 本来就是停着的(agent 只预装、不启动,
@@ -190,6 +210,14 @@ export default function NodePage() {
   const [monitorById, setMonitorById] = useState<Record<number, MonitorNode>>({});
   // 监控设置(显示哪些模块的开关)。拿不到按默认全开
   const [showSettings, setShowSettings] = useState<Record<string, string> | null>(null);
+  // 转发机页自己的「显示设置」弹窗:10 个 card_* 开关 + 延迟目标管理(scope=card)
+  const [cardDisplayOpen, setCardDisplayOpen] = useState(false);
+  const [cardTargets, setCardTargets] = useState<any[] | null>(null);
+  const [cardTargetEdit, setCardTargetEdit] = useState<any | null>(null);
+  const [cardSaving, setCardSaving] = useState(false);
+  // 地区下拉:被选过的次数(「常用」分组)+ 输入框里的文字(选中后只显示中文名,国旗用图标)
+  const [regionUsage, setRegionUsage] = useState<{ region: string; cnt: number }[]>([]);
+  const [regionInput, setRegionInput] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   // 卡片 / 列表视图(默认卡片)
@@ -400,13 +428,20 @@ export default function NodePage() {
   /**
    * 卡片上的监控区(CPU/内存/硬盘/流量/网速/累计/三网)全部来自 /monitor/overview。
    * 拉不到就保持空 map —— 卡片只少这一块,不报错、不留空卡片。
+   *
+   * 三网按 scope 过滤:转发机卡片只认 card / both。监控页新增的目标(scope=monitor)
+   * 数据也在同一份 overview 里,但不能出现在这张卡片上 —— 两个页面彻底独立。
    */
   const loadMonitorData = async () => {
     try {
       const res: any = await getMonitorOverview();
       if (res.code === 0) {
         const map: Record<number, MonitorNode> = {};
-        for (const n of (res.data || [])) map[Number(n.id)] = n as MonitorNode;
+        for (const n of (res.data || [])) {
+          const m = n as MonitorNode;
+          m.probes = (m.probes || []).filter((pb) => pb.scope !== "monitor");
+          map[Number(n.id)] = m;
+        }
         setMonitorById(map);
       }
     } catch {
@@ -424,9 +459,99 @@ export default function NodePage() {
     }
   };
 
+  /** 地区下拉的「常用」权重;拿不到就只有「全部」一组 */
+  const loadRegionUsage = async () => {
+    try {
+      const res: any = await getRegionUsage();
+      if (res.code === 0) setRegionUsage(Array.isArray(res.data) ? res.data : []);
+    } catch {
+      // 只影响排序
+    }
+  };
+
+  /** 转发机页自己的延迟目标(scope = card / both);监控页独有的(scope=monitor)不列出来 */
+  const loadCardTargets = async () => {
+    try {
+      const res: any = await getProbeTargets();
+      if (res.code === 0) {
+        setCardTargets((res.data || []).filter((t: any) => t.scope !== 'monitor'));
+      }
+    } catch {
+      // 拿不到就显示空列表,不影响卡片
+    }
+  };
+
+  /** 打开「显示设置」弹窗:每次重新拉一遍目标,别拿旧列表 */
+  const openCardDisplay = () => {
+    loadCardTargets();
+    setCardDisplayOpen(true);
+  };
+
+  /**
+   * 转发机页的显示开关(card_*):本地状态立刻改 → 卡片马上重渲染,同时写库。
+   * 和监控页的 show_* 完全两套,互不影响。
+   */
+  const toggleCardShow = async (key: string, on: boolean) => {
+    const v = on ? '1' : '0';
+    setShowSettings((prev) => ({ ...(prev || {}), [key]: v }));
+    try {
+      const res: any = await saveMonitorSettings({ [key]: v });
+      if (res.code !== 0) {
+        toast.error(res.msg || '保存失败');
+        loadShowSettings();
+      }
+    } catch {
+      toast.error('保存失败,请重试');
+      loadShowSettings();
+    }
+  };
+
+  const saveCardTarget = async () => {
+    const t = cardTargetEdit;
+    if (!t) return;
+    if (!String(t.name || '').trim()) return toast.error('名称不能为空');
+    if (!String(t.host || '').trim()) return toast.error('地址不能为空');
+    setCardSaving(true);
+    try {
+      const res: any = await saveProbeTarget({ ...t, scope: t.scope || 'card' });
+      if (res.code === 0) {
+        toast.success('已保存,在线的转发机 5 分钟内出数据');
+        setCardTargetEdit(null);
+        loadCardTargets();
+        loadMonitorData();
+      } else {
+        toast.error(res.msg || '保存失败');
+      }
+    } catch {
+      toast.error('保存失败,请重试');
+    } finally {
+      setCardSaving(false);
+    }
+  };
+
+  const removeCardTarget = async (t: any) => {
+    try {
+      const res: any = await deleteProbeTarget(t.id, 'card');
+      if (res.code === 0) {
+        if (res.data?.demotedTo === 'monitor') {
+          toast.success('这条目标是两个页面共用的,已改为只在监控页显示(没有真删)');
+        } else {
+          toast.success('已删除');
+        }
+        loadCardTargets();
+        loadMonitorData();
+      } else {
+        toast.error(res.msg || '删除失败');
+      }
+    } catch {
+      toast.error('删除失败,请重试');
+    }
+  };
+
   // 监控数据 30 秒刷一次(和监控页一个节奏),显示开关只在进页面时读一次
   useEffect(() => {
     loadShowSettings();
+    loadRegionUsage();
     loadMonitorData();
     const timer = setInterval(loadMonitorData, 30000);
     return () => clearInterval(timer);
@@ -962,6 +1087,16 @@ export default function NodePage() {
     setProtocolDisabledReason('转发机未在线，等待转发机上线后再设置');
   };
 
+  /** 到期日:后端正常给 "2027-01-31";老版本 Jackson 可能给 [2027,1,31],两种都认 */
+  const dateText = (v: unknown): string => {
+    if (Array.isArray(v)) {
+      const [y, m, d] = v as number[];
+      if (!y || !m || !d) return '';
+      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+    return typeof v === 'string' ? v.slice(0, 10) : '';
+  };
+
   // 编辑转发机
   const handleEdit = (node: Node) => {
     setDialogTitle('编辑转发机');
@@ -980,14 +1115,17 @@ export default function NodePage() {
       http: typeof node.http === 'number' ? node.http : 1,
       tls: typeof node.tls === 'number' ? node.tls : 1,
       socks: typeof node.socks === 'number' ? node.socks : 1,
-      region: node.region || '',
-      expireDate: (node.expireDate || '').slice(0, 10),
+      // 老数据里的 eu(旧「欧洲·其他」)读进表单先归到 other,保存时顺手迁移掉
+      region: node.region === 'eu' ? 'other' : (node.region || ''),
+      expireDate: dateText(node.expireDate),
       quotaGb: node.quotaGb ? String(node.quotaGb) : '',
       resetDay: String(node.resetDay || 1),
       trafficMode: node.trafficMode || 'both',
       publicShow: node.publicShow !== 0,
       publicName: node.publicName || ''
     });
+    // 地区输入框显示中文名(国旗是下拉里的图标,不放 emoji)
+    setRegionInput(node.region && node.region !== 'eu' ? regionLabel(node.region) : (node.region === 'eu' ? regionLabel('other') : ''));
     const offline = node.connectionStatus !== 'online';
     setProtocolDisabled(offline);
     setProtocolDisabledReason(offline ? '转发机未在线，等待转发机上线后再设置' : '');
@@ -1221,6 +1359,8 @@ export default function NodePage() {
           ));
           // 额度/地区变了,卡片上的监控区(额度条、三网配色)要跟着刷新
           loadMonitorData();
+          // 地区下拉的「常用」权重可能变了(只有真的换了地区才 +1,后端判断)
+          loadRegionUsage();
         } else {
           loadNodes();
         }
@@ -1335,6 +1475,7 @@ export default function NodePage() {
       publicShow: true,
       publicName: ''
     });
+    setRegionInput('');
     setEditTab('basic');
     setErrors({});
   };
@@ -1380,6 +1521,16 @@ export default function NodePage() {
               isClearable
               onClear={() => setSearch('')}
             />
+
+            <Button
+              size="sm"
+              variant="flat"
+              color="default"
+              title="卡片上显示哪些模块 + 本页的延迟目标"
+              onPress={openCardDisplay}
+            >
+              ⚙ 显示
+            </Button>
 
             <Button
               size="sm"
@@ -1456,7 +1607,10 @@ export default function NodePage() {
                         </Chip>
                       </td>
                       <td className="px-3 py-2 whitespace-nowrap">
-                        <span className="font-semibold">🖥 {node.name}</span>
+                        <span className="flex items-center gap-1.5 font-semibold">
+                          <RegionFlag code={regionCode(node.region)} title={`地区:${regionLabel(node.region)}`} />
+                          {node.name}
+                        </span>
                         {/* sing-box 挂了这里照样「在线」,单独标一下(「⋯」里有重推配置) */}
                         {online && node.singboxRunning === false
                           && (inboundNodeIds === null || inboundNodeIds.has(node.id)) && (
@@ -1975,24 +2129,64 @@ export default function NodePage() {
               {/* 监控与额度:原来在监控页「到期 / 额度」弹窗里的 6 项 + 地区,现在跟转发机一起保存 */}
               {isEdit && editTab === 'meta' && (
                 <div className="space-y-4">
-                  <Select
+                  {/* 地区:可搜索(中文名 / 两位代码 / 拼音首字母),常用国家按被选次数排前面;
+                      国旗是图片,选中后输入框里只显示中文名,左边挂一面小国旗 */}
+                  <Autocomplete
                     label="地区"
-                    placeholder="不填按「欧洲·其他」配色"
-                    selectedKeys={[form.region || 'none']}
-                    onSelectionChange={(keys) => {
-                      const k = Array.from(keys)[0];
-                      setForm(prev => ({ ...prev, region: k === 'none' ? '' : String(k) }));
+                    placeholder="搜中文名 / 代码 / 拼音,如「德」「us」「dg」"
+                    selectedKey={form.region || null}
+                    inputValue={regionInput}
+                    onInputChange={setRegionInput}
+                    onSelectionChange={(key) => {
+                      const code = key ? String(key) : '';
+                      setForm(prev => ({ ...prev, region: code }));
+                      setRegionInput(code ? regionLabel(code) : '');
+                    }}
+                    isClearable
+                    onClear={() => {
+                      setForm(prev => ({ ...prev, region: '' }));
+                      setRegionInput('');
                     }}
                     variant="bordered"
-                    description="只用来给三网延迟配色(各地机房到国内延迟差好几倍)。留空 = 按「欧洲·其他」档,不报错。不做 IP 自动识别"
+                    startContent={form.region ? <RegionFlag code={regionCode(form.region)} className="mr-0.5" /> : undefined}
+                    description="只用来给三网延迟配色(各地机房到国内延迟差好几倍)。留空 = 按「其他」档,不报错。不做 IP 自动识别"
+                    listboxProps={{ emptyContent: '没有匹配的国家' }}
                   >
-                    <SelectItem key="none">不设(按欧洲·其他配色)</SelectItem>
-                    <SelectItem key="hk">香港</SelectItem>
-                    <SelectItem key="jp">日本</SelectItem>
-                    <SelectItem key="sg">新加坡·韩国·台湾</SelectItem>
-                    <SelectItem key="us">美国</SelectItem>
-                    <SelectItem key="eu">欧洲·其他</SelectItem>
-                  </Select>
+                    {(() => {
+                      // 「常用」= 被选过(cnt > 0)的国家,按次数降序(后端已排好);
+                      // 「全部」= 其余国家,按 tier(地理/线路水平)分组顺序,每组内按中文名。
+                      const cntOf = new Map(regionUsage.map(u => [u.region, Number(u.cnt) || 0]));
+                      const used = regionUsage
+                        .map(u => REGIONS.find(r => r.code === u.region))
+                        .filter((r): r is (typeof REGIONS)[number] => !!r && (cntOf.get(r.code) || 0) > 0);
+                      const usedCodes = new Set(used.map(r => r.code));
+                      const rest = REGIONS.filter(r => !usedCodes.has(r.code));
+                      const item = (r: (typeof REGIONS)[number], cnt?: number) => (
+                        <AutocompleteItem
+                          key={r.code}
+                          textValue={`${r.code} ${r.name} ${r.py}`}
+                          startContent={<RegionFlag code={r.code} className="mr-0.5" />}
+                        >
+                          <span className="flex items-center gap-1.5">
+                            {r.name}
+                            {cnt ? <span className="text-[10px] text-default-400">· {cnt}</span> : null}
+                          </span>
+                        </AutocompleteItem>
+                      );
+                      return (
+                        <>
+                          {used.length > 0 && (
+                            <AutocompleteSection title="常用">
+                              {used.map(r => item(r, cntOf.get(r.code)))}
+                            </AutocompleteSection>
+                          )}
+                          <AutocompleteSection title="全部">
+                            {rest.map(r => item(r))}
+                          </AutocompleteSection>
+                        </>
+                      );
+                    })()}
+                  </Autocomplete>
 
                   <Input
                     type="date"
@@ -2305,7 +2499,162 @@ export default function NodePage() {
           </ModalContent>
         </Modal>
 
-        <NodeMonitorModal node={monitorNode} onClose={() => setMonitorNode(null)} />
+        {/* 转发机页自己的「显示设置」:10 个显示开关(card_*)+ 本页专用的延迟目标(scope=card)。
+            开关点一下立刻写库并重渲染卡片,不用刷新页面;监控页的开关在监控页,两套互不影响 */}
+        <Modal
+          isOpen={cardDisplayOpen}
+          onClose={() => { setCardDisplayOpen(false); setCardTargetEdit(null); }}
+          size="2xl"
+          scrollBehavior="inside"
+          placement="center"
+        >
+          <ModalContent>
+            <ModalHeader className="flex flex-col gap-1">
+              <span>转发机页显示设置</span>
+              <span className="text-sm font-normal text-default-500">
+                这里只影响「转发机」页的卡片;「监控」页的开关在监控页里,两边互不影响
+              </span>
+            </ModalHeader>
+            <ModalBody className="space-y-4">
+              {/* ① 10 个模块开关 */}
+              <div>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="text-sm font-medium">卡片上显示哪些模块</div>
+                  <Button
+                    size="sm"
+                    variant="flat"
+                    color="default"
+                    onPress={() => {
+                      for (const it of CARD_SHOW_ITEMS) {
+                        if ((showSettings?.[it.key] ?? '1') === '0') toggleCardShow(it.key, true);
+                      }
+                    }}
+                  >
+                    全部打开
+                  </Button>
+                </div>
+                <div className="divide-y divide-default-100 rounded-xl border border-default-200">
+                  {CARD_SHOW_ITEMS.map((it) => (
+                    <div key={it.key} className="flex items-center justify-between gap-3 px-3 py-2">
+                      <div className="min-w-0">
+                        <div className="text-sm">{it.label}</div>
+                        <div className="truncate text-[11px] text-default-500">{it.hint}</div>
+                      </div>
+                      <Switch
+                        size="sm"
+                        isSelected={(showSettings?.[it.key] ?? '1') !== '0'}
+                        onValueChange={(v) => toggleCardShow(it.key, v)}
+                      />
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-1 text-[11px] text-default-500">
+                  点一下立刻生效,关掉弹窗卡片就是新样子。1.3.0 的机器没有的字段显示「—」。
+                </p>
+              </div>
+
+              {/* ② 本页专用的延迟目标 */}
+              <div>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-medium">本页的延迟目标</div>
+                    <div className="text-[11px] text-default-500">
+                      只加在转发机卡片的「三网」区。监控页的目标在监控页里加,两边独立。
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="flat"
+                    color="primary"
+                    onPress={() => setCardTargetEdit({ name: '', host: '', port: 80, enabled: true, scope: 'card' })}
+                  >
+                    添加目标
+                  </Button>
+                </div>
+                {cardTargets === null ? (
+                  <div className="py-3 text-center"><Spinner size="sm" /></div>
+                ) : cardTargets.length === 0 ? (
+                  <div className="rounded-lg border border-default-200 px-3 py-3 text-xs text-default-500">
+                    本页还没有延迟目标。加一个之后,在线的转发机会在 5 分钟内测出第一组数据,卡片上多一行。
+                  </div>
+                ) : (
+                  <div className="divide-y divide-default-100 rounded-xl border border-default-200">
+                    {cardTargets.map((t) => (
+                      <div key={t.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-sm">{t.name}</span>
+                            {t.scope === 'both' && (
+                              <Chip size="sm" variant="flat" color="default" className="h-4 px-1 text-[9px]">
+                                两页都显示
+                              </Chip>
+                            )}
+                          </div>
+                          <div className="truncate font-mono text-[11px] text-default-500">{t.host}:{t.port}</div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <Switch
+                            size="sm"
+                            isSelected={t.enabled === 1}
+                            onValueChange={async (v) => {
+                              await saveProbeTarget({ ...t, enabled: v });
+                              loadCardTargets();
+                            }}
+                          />
+                          <Button size="sm" variant="flat" color="default" onPress={() => setCardTargetEdit({ ...t })}>
+                            编辑
+                          </Button>
+                          <Button size="sm" variant="flat" color="danger" onPress={() => removeCardTarget(t)}>
+                            删除
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <p className="mt-1 text-[11px] text-default-500">
+                  删除「两页都显示」的目标 = 只从本页去掉,监控页保留(不会真删)。
+                </p>
+              </div>
+            </ModalBody>
+            <ModalFooter>
+              <Button variant="flat" color="default" onPress={() => setCardDisplayOpen(false)}>完成</Button>
+            </ModalFooter>
+          </ModalContent>
+        </Modal>
+
+        {/* 延迟目标编辑(转发机页的,scope 默认 card) */}
+        <Modal isOpen={!!cardTargetEdit} onClose={() => setCardTargetEdit(null)} placement="center">
+          <ModalContent>
+            <ModalHeader>{cardTargetEdit?.id ? '编辑延迟目标' : '添加延迟目标'}</ModalHeader>
+            <ModalBody>
+              <Input
+                label="名称"
+                value={cardTargetEdit?.name || ''}
+                onValueChange={(v) => setCardTargetEdit({ ...cardTargetEdit, name: v })}
+                placeholder="如:上海电信"
+              />
+              <Input
+                label="地址"
+                value={cardTargetEdit?.host || ''}
+                onValueChange={(v) => setCardTargetEdit({ ...cardTargetEdit, host: v })}
+                placeholder="IP 或域名"
+              />
+              <Input
+                type="number"
+                label="端口"
+                value={String(cardTargetEdit?.port ?? '')}
+                onValueChange={(v) => setCardTargetEdit({ ...cardTargetEdit, port: v })}
+              />
+            </ModalBody>
+            <ModalFooter>
+              <Button variant="light" onPress={() => setCardTargetEdit(null)}>取消</Button>
+              <Button color="primary" isLoading={cardSaving} onPress={saveCardTarget}>保存</Button>
+            </ModalFooter>
+          </ModalContent>
+        </Modal>
+
+        <NodeMonitorModal node={monitorNode} scope="card" onClose={() => setMonitorNode(null)} />
 
         {/* 「指向这台机器」:选账号 → 选/填域名(默认这台机器的连接域名)→ 把 A 记录指到它的 IP */}
         <Modal isOpen={!!pointNode} onClose={() => setPointNode(null)} size="lg">

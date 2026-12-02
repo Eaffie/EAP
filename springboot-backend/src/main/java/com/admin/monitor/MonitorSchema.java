@@ -37,6 +37,9 @@ public class MonitorSchema implements ApplicationRunner {
             "CREATE TABLE IF NOT EXISTS `monitor_probe_target` (" +
                     "`id` INT NOT NULL AUTO_INCREMENT, `name` VARCHAR(64) NOT NULL, `host` VARCHAR(255) NOT NULL," +
                     "`port` INT NOT NULL DEFAULT 80, `enabled` TINYINT NOT NULL DEFAULT 1, `sort` INT NOT NULL DEFAULT 0," +
+                    // scope: monitor = 只在监控页显示 / card = 只在转发机页显示 / both = 两边都显示。
+                    // 只影响面板上「哪个页面列出它、卡片上多不多这一行」,节点探测不看这个字段
+                    "`scope` VARCHAR(16) NOT NULL DEFAULT 'both' COMMENT 'monitor / card / both'," +
                     "PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='延迟监测目标'",
             "CREATE TABLE IF NOT EXISTS `monitor_probe` (" +
                     "`node_id` INT NOT NULL, `target_id` INT NOT NULL, `gran` SMALLINT NOT NULL, `ts` BIGINT NOT NULL," +
@@ -54,6 +57,10 @@ public class MonitorSchema implements ApplicationRunner {
             // 键值设置。不复用 vite_config:那边 value 只有 200 字符
             "CREATE TABLE IF NOT EXISTS `monitor_setting` (" +
                     "`k` VARCHAR(64) NOT NULL, `v` TEXT NULL, PRIMARY KEY (`k`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='监控设置'",
+            // 地区被选的次数:只用来把「编辑转发机」里常用的国家排到下拉前面
+            "CREATE TABLE IF NOT EXISTS `region_usage` (" +
+                    "`region` VARCHAR(16) NOT NULL, `cnt` INT NOT NULL DEFAULT 0, `updated_time` BIGINT NOT NULL DEFAULT 0," +
+                    "PRIMARY KEY (`region`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='地区被选的次数(下拉排序用)'",
     };
 
     /**
@@ -90,26 +97,52 @@ public class MonitorSchema implements ApplicationRunner {
             }
         }
         addMetricColumns();
+        addProbeTargetScope();
         seedProbeTargets();
     }
 
     /** 幂等地给 monitor_metric 补 1.4.0 的新列;单列失败只记日志,不影响启动和别的列 */
     private void addMetricColumns() {
         for (String[] c : METRIC_COLUMNS) {
-            String name = c[0];
-            try {
-                Integer exists = jdbc.queryForObject(
-                        "SELECT COUNT(*) FROM information_schema.COLUMNS " +
-                                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'monitor_metric' AND COLUMN_NAME = ?",
-                        Integer.class, name);
-                if (exists != null && exists > 0) {
-                    continue;
-                }
-                jdbc.execute("ALTER TABLE `monitor_metric` ADD COLUMN `" + name + "` " + c[1]);
-                log.info("监控表已加列 monitor_metric.{}", name);
-            } catch (Exception e) {
-                log.warn("监控表加列 {} 失败(该字段显示为「—」): {}", name, e.getMessage());
+            ensureColumn("monitor_metric", c[0], c[1], "该字段显示为「—」");
+        }
+    }
+
+    /**
+     * 延迟目标分页面:老库没有 scope 列,这里补上(Mysql 5.7 没有 ADD COLUMN IF NOT EXISTS)。
+     * 默认 'both',所以升级上来的 3 条老目标两个页面都能看到 —— 和以前的行为一致。
+     */
+    private void addProbeTargetScope() {
+        boolean ok = ensureColumn("monitor_probe_target", "scope",
+                "VARCHAR(16) NOT NULL DEFAULT 'both' COMMENT 'monitor / card / both'", "目标按旧版「两边都显示」");
+        if (!ok) {
+            return;
+        }
+        try {
+            // 空值/脏值一律当 both:两个页面都能看到,不会凭空丢目标
+            jdbc.update("UPDATE monitor_probe_target SET scope = 'both' " +
+                    "WHERE scope IS NULL OR scope = '' OR scope NOT IN ('monitor', 'card', 'both')");
+        } catch (Exception e) {
+            log.warn("修正延迟目标 scope 失败: {}", e.getMessage());
+        }
+    }
+
+    /** 表里缺这一列才加;返回是否「这次真的加了」 */
+    private boolean ensureColumn(String table, String name, String ddl, String symptom) {
+        try {
+            Integer exists = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.COLUMNS " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?",
+                    Integer.class, table, name);
+            if (exists != null && exists > 0) {
+                return false;
             }
+            jdbc.execute("ALTER TABLE `" + table + "` ADD COLUMN `" + name + "` " + ddl);
+            log.info("监控表已加列 {}.{}", table, name);
+            return true;
+        } catch (Exception e) {
+            log.warn("监控表加列 {}.{} 失败({}): {}", table, name, symptom, e.getMessage());
+            return false;
         }
     }
 

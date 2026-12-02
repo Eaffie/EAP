@@ -38,6 +38,19 @@ public class NodeController extends BaseController {
         return nodeService.getAllNodes();
     }
 
+    /**
+     * 地区下拉的「常用」排序:每个国家被选过几次(只返回 cnt > 0,按次数降序)。
+     * 只读、失败返回空数组 —— 前端拿不到就只显示「全部」一组。
+     */
+    @RequireRole
+    @PostMapping("/region-usage")
+    public R regionUsage() {
+        return R.ok(regionUsage.list());
+    }
+
+    @javax.annotation.Resource
+    private com.admin.monitor.RegionUsage regionUsage;
+
     @LogAnnotation
     @RequireRole
     @PostMapping("/update")

@@ -25,7 +25,7 @@ public class MonitorSettings {
 
     /**
      * 卡片上显示哪些模块(监控页「显示」tab 勾选,默认全开)。
-     * 关掉哪一项,转发机卡片和监控页总览卡片都不渲染对应的块(不留空白)。
+     * 关掉哪一项,监控页总览卡片不渲染对应的块(不留空白)。
      */
     public static final String SHOW_CPU = "show_cpu";
     public static final String SHOW_MEM = "show_mem";
@@ -42,6 +42,34 @@ public class MonitorSettings {
     public static final String[] SHOW_KEYS = {
             SHOW_CPU, SHOW_MEM, SHOW_DISK, SHOW_TRAFFIC, SHOW_SPEED,
             SHOW_TOTAL, SHOW_PROBE_DELAY, SHOW_PROBE_LOSS, SHOW_UPTIME, SHOW_LOAD,
+    };
+
+    /**
+     * 转发机页自己的显示开关(card_ 前缀,和监控页的 show_* 完全独立)。
+     * 两页各存一套:监控页关掉 CPU 不影响转发机卡片,反之亦然。
+     */
+    public static final String CARD_CPU = "card_cpu";
+    public static final String CARD_MEM = "card_mem";
+    public static final String CARD_DISK = "card_disk";
+    public static final String CARD_TRAFFIC = "card_traffic";
+    public static final String CARD_SPEED = "card_speed";
+    public static final String CARD_TOTAL = "card_total";
+    public static final String CARD_PROBE_DELAY = "card_probe_delay";
+    public static final String CARD_PROBE_LOSS = "card_probe_loss";
+    public static final String CARD_UPTIME = "card_uptime";
+    public static final String CARD_LOAD = "card_load";
+
+    public static final String[] CARD_KEYS = {
+            CARD_CPU, CARD_MEM, CARD_DISK, CARD_TRAFFIC, CARD_SPEED,
+            CARD_TOTAL, CARD_PROBE_DELAY, CARD_PROBE_LOSS, CARD_UPTIME, CARD_LOAD,
+    };
+
+    /** settings/save 的布尔开关白名单 = 两套都收 */
+    public static final String[] TOGGLE_KEYS = {
+            SHOW_CPU, SHOW_MEM, SHOW_DISK, SHOW_TRAFFIC, SHOW_SPEED,
+            SHOW_TOTAL, SHOW_PROBE_DELAY, SHOW_PROBE_LOSS, SHOW_UPTIME, SHOW_LOAD,
+            CARD_CPU, CARD_MEM, CARD_DISK, CARD_TRAFFIC, CARD_SPEED,
+            CARD_TOTAL, CARD_PROBE_DELAY, CARD_PROBE_LOSS, CARD_UPTIME, CARD_LOAD,
     };
 
     private static final Map<String, String> DEFAULTS;

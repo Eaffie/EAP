@@ -29,7 +29,7 @@ public class NodeMetaSchema implements ApplicationRunner {
 
     /** 只加列,不动已有列;每列单独 try,一列失败不影响其它列 */
     private static final String[][] NODE_COLUMNS = {
-            {"region", "VARCHAR(8) NULL COMMENT '地区:hk/jp/sg/us/eu,空=其他档(只影响监控配色)'"},
+            {"region", "VARCHAR(16) NULL COMMENT '地区:两位国家代码(如 de),空=其他档(只影响监控配色)'"},
             {"expire_date", "DATE NULL COMMENT 'VPS 到期日(原 monitor_node_meta)'"},
             {"quota_gb", "INT NULL COMMENT '月流量额度 GB,NULL=不限(原 monitor_node_meta)'"},
             {"reset_day", "TINYINT NOT NULL DEFAULT 1 COMMENT '每月几号重置流量'"},
@@ -44,8 +44,29 @@ public class NodeMetaSchema implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
         boolean ok = addNodeColumns();
+        widenRegionColumn();
         if (ok) {
             migrateFromMonitorMeta();
+        }
+    }
+
+    /**
+     * 老库的 node.region 是 VARCHAR(8),这次扩到 VARCHAR(16):国家代码再长也只是 two-letter,
+     * 但留足余量,以后想存 "us-west" 这种也不截断。只在当前长度 < 16 时 ALTER,幂等。
+     */
+    private void widenRegionColumn() {
+        try {
+            Integer len = jdbc.queryForObject(
+                    "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'node' AND COLUMN_NAME = 'region'",
+                    Integer.class);
+            if (len != null && len < 16) {
+                jdbc.execute("ALTER TABLE `node` MODIFY COLUMN `region` VARCHAR(16) NULL " +
+                        "COMMENT '地区:两位国家代码(如 de),空=其他档(只影响监控配色)'");
+                log.info("node.region 已从 VARCHAR({}) 扩到 VARCHAR(16)", len);
+            }
+        } catch (Exception e) {
+            log.warn("扩大 node.region 长度失败(2 位国家代码仍然放得下,不影响使用): {}", e.getMessage());
         }
     }
 
