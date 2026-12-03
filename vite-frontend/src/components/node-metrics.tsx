@@ -501,19 +501,6 @@ export function OsIcon({ os, className = "" }: { os?: string | null; className?:
 
 export type ProbePoint = { avg: number | null; loss: number };
 
-/**
- * 三网目标名缩写:库里的名字可能是「上海电信 / 北京联通 / 广东移动」,
- * 卡片上只留运营商两个字(省出宽度给数字和圆点)。
- * 用户自定义的目标(名字里没有这三家)最多留 4 个字,不硬掰。
- */
-export const shortCarrier = (name?: string | null): string => {
-  const n = (name || "").trim();
-  if (!n) return "?";
-  if (n.includes("电信")) return "电信";
-  if (n.includes("联通")) return "联通";
-  if (n.includes("移动")) return "移动";
-  return n.length > 4 ? n.slice(0, 4) : n;
-};
 /** scope: monitor 只在监控页 / card 只在转发机页 / both 两边都有(前端按页面过滤) */
 export type MonitorProbe = { targetId: number; name: string; avg: number | null; loss: number | null; scope?: string | null };
 
@@ -755,13 +742,13 @@ export function NodeStats({
   const anyProbe = showDelay || showLoss;
   const probes = m.probes || [];
   const hist = m.probeHistory || {};
-  // 两页统一:16 个 4px 的点(2px 间距)。
-  // 卡片固定 22rem = 352px,内宽约 328px;三网行固定部分(点+运营商+延迟+百分比)约 117px,
-  // 留给两串圆点约 211px → 每串约 105px。16 个 × 6px = 96px,两串 192px,整行约 309px,
-  // 正好把右边那块空白填掉又不溢出。
-  // 【别再用 5px+4px 间距】那版每串 144px、两串 288px,整行 405px 超出 328px,
-  // 卡片就被撑出横向滚动条了。
-  const dotCount = 16;
+  // 两页统一:15 个 4px 的点(2px 间距)。
+  // 卡片固定 22rem = 352px,内宽约 328px。三网行现在是「上海电信 145ms ●… 0% ●…」:
+  //   固定部分约 135px(圆点 6 + 地区名 40 + 延迟 45 + 百分比 22 + 各段间距)
+  //   两串圆点 15 × 6px = 90px,合计 180px
+  //   整行约 315px,离 328px 还剩十几 px,既填满又不溢出。
+  // 【别调回 16 个或 5px】16 个 + 四字地区就顶到 330px 以上,卡片会被撑出横向滚动条。
+  const dotCount = 15;
   const dotSize = 4;
   const dotGap = 2;
 
@@ -833,7 +820,7 @@ export function NodeStats({
                       className="h-1.5 w-1.5 shrink-0 rounded-full"
                       style={{ backgroundColor: dotColor(pb.avg, region) }}
                     />
-                    <span className="shrink-0 text-[11px] text-default-500">{shortCarrier(pb.name)}</span>
+                    <span className="shrink-0 max-w-[4.4rem] truncate text-[10px] text-default-500" title={pb.name}>{pb.name}</span>
                     {showDelay ? (
                       <span
                         className="shrink-0 text-right font-mono text-[13px] tabular-nums"
