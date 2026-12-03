@@ -748,9 +748,15 @@ export function NodeStats({
   //   两串圆点 15 × 6px = 90px,合计 180px
   //   整行约 315px,离 328px 还剩十几 px,既填满又不溢出。
   // 【别调回 16 个或 5px】16 个 + 四字地区就顶到 330px 以上,卡片会被撑出横向滚动条。
-  const dotCount = 15;
+  // 圆点列是**定宽**的:15 个 4px 点 + 14 个 2px 间距 = 88px,永远是 88px。
+  // 这一行的每一列(运营商/延迟/延迟点/丢包/丢包点)都写死了宽度,
+  // 数字从 35ms 变成 145ms、丢包从 0% 变成 12%,都只在各自格子里右对齐地变,
+  // 其它列一格不动 —— 不会抖、不会左右跑、也不会把卡片撑出横向滚动条。
+  const dotCount = 14;
   const dotSize = 4;
   const dotGap = 2;
+  /** 一串圆点的实际宽度:14*4 + 13*2 = 82 */
+  const dotWidth = dotCount * dotSize + (dotCount - 1) * dotGap;
 
   return (
     <div className="space-y-2.5">
@@ -808,7 +814,23 @@ export function NodeStats({
                 return (
                   <div
                     key={pb.targetId}
-                    className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap"
+                    // 固定列宽(6 + 40 + 48 + 82 + 8 + 28 + 82 = 294,加 6 个 4px 间距 = 318)。
+                    // 卡片内宽约 328,两边各留几 px。列宽全写死:
+                    // 延迟从 35ms 变 145ms、丢包从 0% 变 12%,都只在各自格子里右对齐地变,
+                    // 圆点列宽度恒等,整行不会抖、不会左右跑、也不会撑出横向滚动条。
+                    className="grid items-center whitespace-nowrap"
+                    style={{
+                      gridTemplateColumns: [
+                        "0.375rem",                       // 状态点
+                        "2.5rem",                         // 运营商(4 字,再多就省略号)
+                        showDelay ? "3rem" : "",          // 延迟:3 位数 + ms 也放得下
+                        showDelay ? `${dotWidth}px` : "", // 延迟圆点串(定宽)
+                        showDelay && showLoss ? "0.5rem" : "", // 两组之间的空档
+                        showLoss ? "1.75rem" : "",        // 丢包百分比
+                        showLoss ? `${dotWidth}px` : "",  // 丢包圆点串(定宽)
+                      ].filter(Boolean).join(" "),
+                      columnGap: "0.25rem",
+                    }}
                     title={[
                       pb.name,
                       pb.avg == null ? "不通" : `${Math.round(pb.avg)} ms`,
@@ -820,10 +842,10 @@ export function NodeStats({
                       className="h-1.5 w-1.5 shrink-0 rounded-full"
                       style={{ backgroundColor: dotColor(pb.avg, region) }}
                     />
-                    <span className="shrink-0 max-w-[4.4rem] truncate text-[10px] text-default-500" title={pb.name}>{pb.name}</span>
+                    <span className="truncate text-[10px] text-default-500" title={pb.name}>{pb.name}</span>
                     {showDelay ? (
                       <span
-                        className="shrink-0 text-right font-mono text-[13px] tabular-nums"
+                        className="text-right font-mono text-[13px] tabular-nums"
                         style={{ color: levelColor(dLv) }}
                       >
                         {pb.avg == null ? "不通" : `${Math.round(pb.avg)}ms`}
@@ -838,9 +860,10 @@ export function NodeStats({
                         gap={dotGap}
                       />
                     )}
+                    {showDelay && showLoss ? <span aria-hidden className="block h-1" /> : null}
                     {showLoss ? (
                       <span
-                        className="ml-0.5 shrink-0 text-right font-mono text-[13px] tabular-nums"
+                        className="text-right font-mono text-[13px] tabular-nums"
                         style={{ color: levelColor(lLv) }}
                       >
                         {`${Math.round(pb.loss || 0)}%`}
