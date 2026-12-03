@@ -179,15 +179,48 @@ public class LineDetectService {
      * 到点才下发:上次检测在 12 小时内、或 10 分钟内刚发过,就直接跳过。
      * 节点重连很频繁(改配置、重启 gost 都会重连),不按 line_checked 拦就会变成「一重连就重测」。
      */
-    void pushIfDue(long nodeId) {
-        long now = System.currentTimeMillis();
-        Long last = lastPush.get(nodeId);
-        if (last != null && now - last < PUSH_COOLDOWN_MS) {
+    /**
+     * 强制重测一次,绕过 12 小时周期和 10 分钟冷却。
+     *
+     * 「重推配置」之后调用:换机器、换出口之后,线路档次必须跟着重测,
+     * 否则卡片上还挂着上一台机器的标签(看着是 CN2,实际已经在跑 163)。
+     * 异步执行 + 自己判版本,失败只记日志,绝不影响重推本身的结果。
+     */
+    public static void forceDetect(Long nodeId) {
+        LineDetectService s = INSTANCE;
+        if (s == null || nodeId == null) {
             return;
         }
-        Long checked = lastChecked(nodeId);
-        if (checked != null && checked > 0 && now - checked < INTERVAL_MS) {
-            return;
+        s.pusher.submit(() -> s.push(nodeId, true));
+    }
+
+    void pushIfDue(long nodeId) {
+        push(nodeId, false);
+    }
+
+    private void push(long nodeId, boolean force) {
+        long now = System.currentTimeMillis();
+        if (force) {
+            // 强制重测也查一下版本:1.4.1 以下不认识 LineDetect,发了也是白发
+            String version = null;
+            try {
+                version = jdbc.queryForObject("SELECT version FROM node WHERE id = ?", String.class, nodeId);
+            } catch (Exception e) {
+                log.debug("读取节点 {} 版本失败: {}", nodeId, e.getMessage());
+            }
+            if (!supports(version)) {
+                log.debug("节点 {} 版本 {} 不支持三网线路检测,跳过强制重测", nodeId, version);
+                return;
+            }
+        } else {
+            Long last = lastPush.get(nodeId);
+            if (last != null && now - last < PUSH_COOLDOWN_MS) {
+                return;
+            }
+            Long checked = lastChecked(nodeId);
+            if (checked != null && checked > 0 && now - checked < INTERVAL_MS) {
+                return;
+            }
         }
         JSONObject payload = new JSONObject();
         payload.put("ts", now);

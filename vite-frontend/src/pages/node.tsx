@@ -253,7 +253,8 @@ export default function NodePage() {
       `重建「${node.name}」这台机器的配置?\n\n` +
       `· 重推 sing-box 配置\n` +
       `· 重建这台机器名下【全部】gost 转发服务(所有线路、所有车友)\n\n` +
-      `重建期间这台机器上的端口会短暂中断;线路参数不变,只是把机器上跑的服务按库里重铺一遍。`
+      `重建期间这台机器上的端口会短暂中断;线路参数不变,只是把机器上跑的服务按库里重铺一遍。\n\n` +
+      `重推完会自动重测一次三网线路标签(电信/联通/移动档次)。`
     )) return;
 
     setRepushing(node.id);
@@ -276,6 +277,11 @@ export default function NodePage() {
         } else {
           // 老节点(1.2.7)不认识回报命令:跳过校验,按老样子报条数
           toast.success(`已重推 ${okN} 条转发`);
+        }
+        // 后端在重推成功后顺手触发了三网线路检测(异步,几十秒)。这里补一句,
+        // 免得用户以为标签没变就再点一次重推。
+        if (res.data?.lineDetect === "started") {
+          toast("线路标签已在重测,约 1 分钟后自动更新", { icon: "📡", duration: 6000 });
         }
       } else {
         toast.error(res.msg || '重推失败');

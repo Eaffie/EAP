@@ -171,6 +171,18 @@ public class InboundServiceImpl extends ServiceImpl<InboundMapper, Inbound> impl
 
         // 推完再校验:机器上到底有没有在听这些端口
         verifyForwardPorts(nodeId, forwards, data);
+
+        // 重推完顺手重测一次三网线路类型(线路标签)。
+        // 【为什么挂在这】换机器/换出口之后,卡片上的「电信 163 / 联通 借道移动 CMI」还是上一台机器的结论,
+        // 看着像 CN2、实际已经在跑 163。用户换机器时本来就会点这一下,顺手把标签也刷新掉。
+        // 异步 + 吞异常:线路检测要几十秒,不能拖着重推的响应;测失败也不影响重推结果。
+        try {
+            com.admin.monitor.LineDetectService.forceDetect(nodeId);
+            data.put("lineDetect", "started");
+        } catch (Exception e) {
+            log.debug("重推后触发线路检测失败: " + e.getMessage());
+            data.put("lineDetect", "failed");
+        }
         return R.ok(data);
     }
 
