@@ -755,10 +755,13 @@ export function NodeStats({
   const anyProbe = showDelay || showLoss;
   const probes = m.probes || [];
   const hist = m.probeHistory || {};
-  // 两页统一:10 个 4px 的点。
-  // 以前监控页用 16 个 5px,一排 144px,加上丢包那串 288px —— 卡片只有 22rem,
-  // 直接把卡片撑出横向滚动条;转发机页 10 个又偏短。现在两边同一规格,谁也不溢出。
-  const dotCount = 10;
+  // 两页统一:16 个 4px 的点(2px 间距)。
+  // 卡片固定 22rem = 352px,内宽约 328px;三网行固定部分(点+运营商+延迟+百分比)约 117px,
+  // 留给两串圆点约 211px → 每串约 105px。16 个 × 6px = 96px,两串 192px,整行约 309px,
+  // 正好把右边那块空白填掉又不溢出。
+  // 【别再用 5px+4px 间距】那版每串 144px、两串 288px,整行 405px 超出 328px,
+  // 卡片就被撑出横向滚动条了。
+  const dotCount = 16;
   const dotSize = 4;
   const dotGap = 2;
 
