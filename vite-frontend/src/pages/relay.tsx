@@ -107,6 +107,10 @@ export default function RelayPage() {
   // 「我自己用」:一键把这条中转开给当前管理员自己,完事直接弹订阅链接
   const [selfLoading, setSelfLoading] = useState<string | null>(null);
   const [selfSubUrl, setSelfSubUrl] = useState<string>("");
+  // Clash / Mihomo 吃 YAML,和上面那条 base64 链接列表不通用。
+  // token 是同一个,只把路径换掉 —— 后端 /open_api/clash 支持单条线路的 token。
+  const toClashUrl = (u: string) => u.replace("/open_api/sub?", "/open_api/clash?");
+
   // 中转这边更容易混:同一台前置机可能有好几条落地,弹出来的链接域名部分还都一样
   const [selfLineName, setSelfLineName] = useState<string>("");
   const [selfOpen, setSelfOpen] = useState(false);
@@ -774,6 +778,8 @@ export default function RelayPage() {
           <ModalBody className="space-y-2">
             <div className="text-sm text-default-500">
               这条中转订阅是给你自己用的,复制到客户端就能用,出口走落地。以后在「我的订阅」页也能找到。
+              <br />
+              用 Clash Verge / ClashMeta / Mihomo 的,复制「Clash 版」—— 上面那条贴进 Clash 会是空的。
             </div>
             <div className="text-xs text-default-400 bg-default-100 rounded-lg px-3 py-2">
               💡 链接前半段是<b>面板地址</b>,所以每条线路点出来都一样 —— 真正区分线路的是末尾的
@@ -788,6 +794,16 @@ export default function RelayPage() {
           </ModalBody>
           <ModalFooter>
             <Button variant="light" onPress={() => setSelfOpen(false)}>关闭</Button>
+            <Button
+              variant="flat"
+              onPress={async () => {
+                (await copyTextToClipboard(toClashUrl(selfSubUrl)))
+                  ? toast.success("已复制 Clash / Mihomo 版")
+                  : toast.error("复制失败,点框内已全选,按 Ctrl+C");
+              }}
+            >
+              Clash 版
+            </Button>
             <Button
               color="primary"
               onPress={async () => {
