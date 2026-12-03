@@ -615,7 +615,7 @@ function HistoryDots({
   const shown = points.slice(-count);
   return (
     // justify-start:圆点紧跟在延迟数字后面(原来是 justify-end,被推到最右边、看起来像丢包的)
-    <div className="flex shrink-0 items-center justify-start overflow-hidden" style={{ gap }}>
+    <div className="flex shrink-0 items-center justify-start" style={{ gap }}>
       {shown.map((p, i) => (
         <span
           key={i}
@@ -755,10 +755,12 @@ export function NodeStats({
   const anyProbe = showDelay || showLoss;
   const probes = m.probes || [];
   const hist = m.probeHistory || {};
-  // 转发机卡片 / 状态页:小一号、只要最近 10 个;监控页保持 16 个
-  const dotCount = mode === "monitor" ? 16 : 10;
-  const dotSize = mode === "monitor" ? 5 : 4;
-  const dotGap = mode === "monitor" ? 4 : 2;
+  // 两页统一:10 个 4px 的点。
+  // 以前监控页用 16 个 5px,一排 144px,加上丢包那串 288px —— 卡片只有 22rem,
+  // 直接把卡片撑出横向滚动条;转发机页 10 个又偏短。现在两边同一规格,谁也不溢出。
+  const dotCount = 10;
+  const dotSize = 4;
+  const dotGap = 2;
 
   return (
     <div className="space-y-2.5">
@@ -773,20 +775,25 @@ export function NodeStats({
       )}
 
       {anyBlock && (
-        // 两行瘦身版:一行网速、一行累计;标签和数字同行,不再各占一个小方块(原来要 6 行)
-        <div className="space-y-0.5 text-[11px] tabular-nums">
+        // 竖排标签(用户指定的样子):
+        //   网 ↑          累 ↑
+        //   速 ↓          积 ↓
+        // 两组居中、中间留空;↑/↓ 的数字各自定宽,739 B/s 变成 1.2 MB/s 时整行不会跟着抖。
+        <div className="flex items-center justify-center gap-5 text-[11px] leading-tight tabular-nums">
           {showSpeed && (
-            <div className="flex items-center gap-2 whitespace-nowrap font-mono">
-              <span className="shrink-0 font-sans text-[10px] text-default-500">网速</span>
-              <span className="text-primary">↓ {fmtBytes(num(m.rxNow) ?? m.rxRate)}/s</span>
-              <span className="text-secondary">↑ {fmtBytes(num(m.txNow) ?? m.txRate)}/s</span>
+            <div className="grid grid-cols-[auto_5.4rem] items-center gap-x-1 gap-y-0.5">
+              <span className="text-[10px] text-default-500">网</span>
+              <span className="text-left font-mono text-primary">↑ {fmtBytes(num(m.rxNow) ?? m.rxRate)}/s</span>
+              <span className="text-[10px] text-default-500">速</span>
+              <span className="text-left font-mono text-secondary">↓ {fmtBytes(num(m.txNow) ?? m.txRate)}/s</span>
             </div>
           )}
           {showTotal && (
-            <div className="flex items-center gap-2 whitespace-nowrap font-mono">
-              <span className="shrink-0 font-sans text-[10px] text-default-500">累计</span>
-              <span className="text-primary">↑ {fmtBytes(m.cycleTx)}</span>
-              <span className="text-secondary">↓ {fmtBytes(m.cycleRx)}</span>
+            <div className="grid grid-cols-[auto_5.4rem] items-center gap-x-1 gap-y-0.5">
+              <span className="text-[10px] text-default-500">累</span>
+              <span className="text-left font-mono text-primary">↑ {fmtBytes(m.cycleTx)}</span>
+              <span className="text-[10px] text-default-500">积</span>
+              <span className="text-left font-mono text-secondary">↓ {fmtBytes(m.cycleRx)}</span>
             </div>
           )}
         </div>
@@ -811,7 +818,7 @@ export function NodeStats({
                 return (
                   <div
                     key={pb.targetId}
-                    className="flex items-center gap-1 whitespace-nowrap"
+                    className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap"
                     title={[
                       pb.name,
                       pb.avg == null ? "不通" : `${Math.round(pb.avg)} ms`,
