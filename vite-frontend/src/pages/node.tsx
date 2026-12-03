@@ -169,10 +169,13 @@ export default function NodePage() {
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [nodeToDelete, setNodeToDelete] = useState<Node | null>(null);
+  // 删除必须手打「删除」两个字才放行:这个按钮一旦点错,机器上的服务、面板里的线路、
+  // 车友的订阅会一起没,一个 confirm 挡不住手滑。
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
   // 「停服」:三档从「随时可恢复」到「不可恢复」。stopTarget = 当前弹窗的机器,
   // stopStep = 1 选档位 / 2 二次确认(②③ 会删东西,必须再确认一次)
   const [stopTarget, setStopTarget] = useState<Node | null>(null);
-  const [stopMode, setStopMode] = useState<'stop' | 'node' | 'all'>('stop');
+  const [stopMode, setStopMode] = useState<'stop' | 'node'>('stop');
   const [stopStep, setStopStep] = useState<1 | 2>(1);
   const [stopLoading, setStopLoading] = useState(false);
   // 每台机器上现有多少条线路(直连 / 中转),给停服确认弹窗报数用;从协议列表算
@@ -1147,11 +1150,13 @@ export default function NodePage() {
   // 删除转发机
   const handleDelete = (node: Node) => {
     setNodeToDelete(node);
+    setDeleteConfirmText('');
     setDeleteModalOpen(true);
   };
 
   const confirmDelete = async () => {
     if (!nodeToDelete) return;
+    if (deleteConfirmText.trim() !== '删除') return;
     
     setDeleteLoading(true);
     try {
@@ -1178,7 +1183,7 @@ export default function NodePage() {
     setStopStep(1);
   };
 
-  const stopModeLabel = (mode: 'stop' | 'node' | 'all'): string =>
+  const stopModeLabel = (mode: 'stop' | 'node'): string =>
     mode === 'stop' ? '停止服务' : mode === 'node' ? '清空本机数据' : '清空本机和面板全部数据';
 
   const confirmStop = async () => {
@@ -2299,24 +2304,61 @@ export default function NodePage() {
                 <ModalHeader className="flex flex-col gap-1">
                   <h2 className="text-xl font-bold">确认删除</h2>
                 </ModalHeader>
-                <ModalBody>
-                  <p>确定要删除转发机 <strong>"{nodeToDelete?.name}"</strong> 吗？</p>
-                  <div className="text-small text-danger-600 bg-danger-50 rounded-lg px-3 py-2 space-y-1">
-                    <p>删除 = 这台机器的一切都不要了，会一并删除：</p>
+                <ModalBody className="space-y-3">
+                  <p>确定要删除中转机 <strong>"{nodeToDelete?.name}"</strong> 吗？</p>
+
+                  {/* 面板里会删什么 —— 和机器在不在线无关 */}
+                  <div className="space-y-1 rounded-lg bg-danger-50 px-3 py-2 text-small text-danger-600">
+                    <p>面板里会一并删除：</p>
                     <p>· 它作为入口的全部隧道，以及隧道下的全部转发</p>
                     <p>· 它上面的全部线路、协议、车友分配</p>
-                    <p>· 这些被删的线路会立刻从车友的订阅里消失</p>
+                    <p>· 这些线路会立刻从车友的订阅里消失</p>
                   </div>
-                  <p className="text-small text-default-500">此操作不可恢复，请谨慎操作。</p>
+
+                  {/* 机器上会怎样 —— 完全取决于这台机器此刻在不在线 */}
+                  {nodeToDelete?.connectionStatus === 'online' ? (
+                    <div className="space-y-1 rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-xs leading-relaxed">
+                      <p className="font-semibold text-success">这台机器在线，会同时把它清干净：</p>
+                      <p>· 关闭全部对外端口，停掉 sing-box 和 gost</p>
+                      <p>· 删掉机器上的 <code className="font-mono">/etc/gost</code>（协议、落地账号密码、节点 secret、二进制）</p>
+                      <p>· 删掉两个 systemd 单元，之后重启也不会自己跑起来</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-1 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs leading-relaxed">
+                      <p className="font-semibold text-warning">⚠️ 这台机器现在离线，机器上不会被清理</p>
+                      <p>面板记录删掉后，机器上的服务还会继续跑、端口继续开着，而面板已经看不到它了。</p>
+                      <p>要清干净：先让它上线再删一次；或者事后在那台机器上执行：</p>
+                      <code className="block break-all rounded bg-black/5 px-2 py-1 font-mono text-[11px]">
+                        systemctl disable --now gost sing-box &amp;&amp; rm -rf /etc/gost
+                      </code>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <p className="text-small">
+                      确认无误请手打 <strong className="text-danger">删除</strong> 两个字：
+                    </p>
+                    <Input
+                      size="sm"
+                      value={deleteConfirmText}
+                      onValueChange={setDeleteConfirmText}
+                      placeholder="在此输入「删除」"
+                      isDisabled={deleteLoading}
+                      autoFocus
+                    />
+                  </div>
+
+                  <p className="text-small text-default-500">此操作不可恢复。</p>
                 </ModalBody>
                 <ModalFooter>
-                  <Button variant="light" onPress={onClose}>
+                  <Button variant="light" onPress={onClose} isDisabled={deleteLoading}>
                     取消
                   </Button>
-                  <Button 
-                    color="danger" 
+                  <Button
+                    color="danger"
                     onPress={confirmDelete}
                     isLoading={deleteLoading}
+                    isDisabled={deleteConfirmText.trim() !== '删除'}
                   >
                     {deleteLoading ? '删除中...' : '确认删除'}
                   </Button>
@@ -2337,7 +2379,7 @@ export default function NodePage() {
         >
           <ModalContent>
             <ModalHeader className="flex flex-col gap-1">
-              <h2 className={`text-xl font-bold ${stopStep === 2 && stopMode === 'all' ? 'text-danger' : ''}`}>
+              <h2 className="text-xl font-bold">
                 {stopStep === 1 ? '这台机器要做什么？' : `确认:${stopModeLabel(stopMode)}`}
               </h2>
               <span className="text-sm font-normal text-default-500">「{stopTarget?.name}」</span>
@@ -2346,7 +2388,7 @@ export default function NodePage() {
               {stopStep === 1 ? (
                 <RadioGroup
                   value={stopMode}
-                  onValueChange={(v: string) => setStopMode(v as 'stop' | 'node' | 'all')}
+                  onValueChange={(v: string) => setStopMode(v as 'stop' | 'node')}
                   classNames={{ wrapper: 'gap-3' }}
                 >
                   <Radio value="stop">
@@ -2366,29 +2408,18 @@ export default function NodePage() {
                         <li>在①的基础上,把机器上 <code className="font-mono">/etc/gost</code> 整个删掉</li>
                         <li>所有协议、落地账号密码、转发服务、节点 secret、二进制、systemd 单元一起没</li>
                         <li>面板里的线路/分配/转发全部保留,可以直接迁给新机器</li>
-                      </ul>
-                    </div>
-                  </Radio>
-                  <Radio value="all">
-                    <div className="ml-1">
-                      <div className="text-sm font-medium text-danger">③ 清空本机和面板全部数据 <span className="font-normal">(不可恢复)</span></div>
-                      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-danger/90 leading-relaxed">
-                        <li>在②的基础上,把面板里这台机器的线路 / 分配 / 转发 / 隧道全部删除</li>
-                        <li>落地(landing)表不动,别的机器照常使用</li>
-                        <li><b>不可恢复</b>:线路参数和分配都删了,只能重新搭建</li>
+                        <li className="text-default-400">机器连面板里的数据都不要了 → 用「删除」</li>
                       </ul>
                     </div>
                   </Radio>
                 </RadioGroup>
               ) : (
                 <>
-                  <div className={`rounded-lg border px-3 py-2.5 ${stopMode === 'all'
-                    ? 'border-danger/40 bg-danger/10'
-                    : 'border-warning/40 bg-warning/10'}`}>
-                    <div className={`text-sm font-semibold ${stopMode === 'all' ? 'text-danger' : 'text-warning'}`}>
-                      {stopMode === 'all' ? '不可恢复,确定要清空吗?会发生:' : '确定要执行吗?会发生:'}
+                  <div className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2.5">
+                    <div className="text-sm font-semibold text-warning">
+                      确定要执行吗?会发生:
                     </div>
-                    <ul className={`mt-1.5 list-disc space-y-1 pl-5 text-xs leading-relaxed ${stopMode === 'all' ? 'text-danger' : 'text-default-600'}`}>
+                    <ul className="mt-1.5 list-disc space-y-1 pl-5 text-xs leading-relaxed text-default-600">
                       {stopTarget && (
                         <li>
                           这台机器上的 <b>{lineCounts[stopTarget.id]
@@ -2400,22 +2431,13 @@ export default function NodePage() {
                       {stopMode === 'stop' && (
                         <li>面板里的线路/分配/转发 <b>一条不删</b>;机器上 /etc/gost 也原样保留 —— 点「重推配置」就能恢复</li>
                       )}
-                      {(stopMode === 'node' || stopMode === 'all') && (
-                        <li>
-                          机器上 <code className="font-mono">/etc/gost</code> 整个删除:协议、落地账号密码、
-                          转发服务、节点 secret、gost/sing-box 二进制、systemd 单元
-                        </li>
-                      )}
                       {stopMode === 'node' && (
-                        <li>面板里的线路/分配/转发 <b>全部保留</b>,可以直接迁到新机器</li>
-                      )}
-                      {stopMode === 'all' && (
                         <>
                           <li>
-                            面板里这台机器的 <b>线路 / 分配 / 转发 / 隧道全部删除</b>
-                            (落地表不动)
+                            机器上 <code className="font-mono">/etc/gost</code> 整个删除:协议、落地账号密码、
+                            转发服务、节点 secret、gost/sing-box 二进制、systemd 单元
                           </li>
-                          <li className="font-semibold">清空后无法恢复,只能给新机器重新搭建线路</li>
+                          <li>面板里的线路/分配/转发 <b>全部保留</b>,可以直接迁到新机器</li>
                         </>
                       )}
                     </ul>
@@ -2433,7 +2455,7 @@ export default function NodePage() {
               {stopStep === 1 ? (
                 <>
                   <Button variant="light" onPress={() => setStopTarget(null)}>取消</Button>
-                  <Button color={stopMode === 'all' ? 'danger' : 'warning'} onPress={() => setStopStep(2)}>
+                  <Button color="warning" onPress={() => setStopStep(2)}>
                     下一步
                   </Button>
                 </>
@@ -2443,13 +2465,12 @@ export default function NodePage() {
                     上一步
                   </Button>
                   <Button
-                    color={stopMode === 'all' ? 'danger' : 'warning'}
+                    color="warning"
                     onPress={confirmStop}
                     isLoading={stopLoading}
                   >
                     {stopLoading ? '执行中...'
-                      : stopMode === 'all' ? '确认清空(不可恢复)'
-                        : stopMode === 'node' ? '确认清空本机' : '确认停服'}
+                      : stopMode === 'node' ? '确认清空本机' : '确认停服'}
                   </Button>
                 </>
               )}

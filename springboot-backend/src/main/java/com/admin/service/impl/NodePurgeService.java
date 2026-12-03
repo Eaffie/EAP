@@ -62,8 +62,8 @@ public class NodePurgeService {
     public static final String MODE_STOP = "stop";
     /** ② 清空本机:节点上的 /etc/gost 删掉,面板数据留 */
     public static final String MODE_NODE = "node";
-    /** ③ 清空本机和面板:两边都删,不可恢复 */
-    public static final String MODE_ALL = "all";
+    // 【第三档「清空本机 + 删面板数据」已取消】它和「删除中转机」删的东西完全一样,
+    // 只差最后 node 那张卡片留不留。彻底不要这台机器,直接用删除(那边还会手打「删除」二次确认)。
 
     @Resource
     private NodeMapper nodeMapper;
@@ -94,7 +94,10 @@ public class NodePurgeService {
 
     /** 老接口(/node/purge)兼容:等同③,和改造前的「清空」一模一样(多了清空本机这一步) */
     public R purge(Long nodeId) {
-        return stop(nodeId, MODE_ALL);
+        // 老接口 /purge 原来 = 第三档(清空本机 + 删面板数据)。
+        // 那一档已经并进「删除中转机」,这里不再执行任何破坏性操作 ——
+        // 车主浏览器缓存着旧页面时点到的就是这个接口,宁可让它报错,也不能替他把机器删了。
+        return R.err("「清空本机和面板数据」已经合并到「删除中转机」按钮,请刷新页面( Ctrl+F5 )后使用删除");
     }
 
     /**
@@ -103,7 +106,7 @@ public class NodePurgeService {
      * 删之前先把它作为入口的隧道、隧道下全部转发、机器上的入站/分配/线路/名字/暂停记录一起清掉,
      * 免得删到一半被「还有隧道在用」挡住。节点在线且版本够就顺手让它清空本机(失败不影响删除)。
      *
-     * 【和 stop(MODE_ALL) 的区别】这里不推空配置、不逐条删远端服务 —— 机器都要从面板上消失了,
+     * 【和 stop(MODE_NODE) 的区别】这里不推空配置、不逐条删远端服务 —— 机器都要从面板上消失了,
      * 还向它下发命令没有意义;真在线时给一条 SelfClean 让它自己把目录删干净即可。
      */
     public R deleteCascade(Long nodeId) {
@@ -156,8 +159,8 @@ public class NodePurgeService {
             return R.err("缺少节点 id");
         }
         String m = mode == null ? "" : mode.trim().toLowerCase();
-        if (!MODE_STOP.equals(m) && !MODE_NODE.equals(m) && !MODE_ALL.equals(m)) {
-            return R.err("不支持的操作:" + mode + "(只认 " + MODE_STOP + " / " + MODE_NODE + " / " + MODE_ALL + ")");
+        if (!MODE_STOP.equals(m) && !MODE_NODE.equals(m)) {
+            return R.err("不支持的操作:" + mode + "(只认 " + MODE_STOP + " / " + MODE_NODE + ")");
         }
         Node node = nodeMapper.selectById(nodeId);
         if (node == null) {
@@ -170,7 +173,7 @@ public class NodePurgeService {
                     + "(面板显示「在线」只代表库里的状态,停服要看节点程序有没有真的连着)");
         }
         // ②③ 要删节点上的目录,老版本节点不认识这条命令 —— 提前挡住,免得出到一半才发现
-        if ((MODE_NODE.equals(m) || MODE_ALL.equals(m))
+        if (MODE_NODE.equals(m)
                 && !NodeAgentService.supportsAgentVersion(node.getVersion())) {
             return R.err("这台机器上的节点端是 " + (node.getVersion() == null ? "未知版本" : node.getVersion())
                     + ",不会清空本机(要 " + NodeAgentService.MIN_AGENT_VERSION + " 及以上);"
@@ -225,7 +228,7 @@ public class NodePurgeService {
         // ---------- 3. 清空本机(②③):节点自己删 /etc/gost + systemd 单元 ----------
         boolean selfCleaned = false;
         String selfCleanMsg = null;
-        if (MODE_NODE.equals(m) || MODE_ALL.equals(m)) {
+        if (MODE_NODE.equals(m)) {
             R r = nodeAgentService.selfClean(nodeId);
             if (r.getCode() != 0) {
                 // 本机没清掉就不要接着删库(③):机器上还留着 secret 和配置,面板先别丢名字
@@ -248,13 +251,9 @@ public class NodePurgeService {
         data.put("selfClean", selfCleaned);
         data.put("selfCleanMsg", selfCleanMsg);
 
-        // ---------- 4. ③ 才删库 ----------
-        if (MODE_ALL.equals(m)) {
-            deletePanelData(nodeId, node, tunnels, tunnelIds, forwards, forwardIds, data);
-        } else {
-            log.info("停服节点 {}「{}」(mode={}):协议已停、转发关闭 {} 条(失败 {}),数据库未动",
-                    nodeId, node.getName(), m, forwardClosed, forwardFailed);
-        }
+        // 停服的两档都不动数据库:要连面板数据一起清,用「删除中转机」。
+        log.info("停服节点 {}「{}」(mode={}):协议已停、转发关闭 {} 条(失败 {}),数据库未动",
+                nodeId, node.getName(), m, forwardClosed, forwardFailed);
         return R.ok(data);
     }
 
