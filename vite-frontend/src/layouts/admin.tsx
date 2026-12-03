@@ -234,9 +234,20 @@ export default function AdminLayout({
   });
 
   // 检查移动端
+  /**
+   * 判断是不是手机。
+   *
+   * 【不能用 window.innerWidth】手机双指放大时,innerWidth 会跟着视觉视口一起变 ——
+   * 放大到一定程度就「不是手机」了,这里会把布局从手机版切成桌面版:
+   * 侧栏冒出来、滚动容器换成 h-screen + overflow-y-auto,
+   * 结果就是用户遇到的「放大以后整页拖不动,只有卡片能滑」。
+   * matchMedia 读的是布局视口宽度,双指缩放不影响它,判断稳定。
+   */
   const checkMobile = () => {
-    setIsMobile(window.innerWidth <= 768);
-    if (window.innerWidth > 768) {
+    const mq = window.matchMedia("(max-width: 768px)");
+    const mobile = mq.matches;
+    setIsMobile(mobile);
+    if (!mobile) {
       setMobileMenuVisible(false);
     }
   };

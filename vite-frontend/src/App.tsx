@@ -32,8 +32,10 @@ import Network from "@/api/network";
 const useH5Mode = () => {
   // 立即检测H5模式，避免初始渲染时的闪屏
   const getInitialH5Mode = () => {
-    // 检测移动设备或小屏幕
-    const isMobile = window.innerWidth <= 768;
+    // 检测移动设备或小屏幕。
+    // 用 matchMedia 而不是 window.innerWidth:手机双指放大时 innerWidth 会变,
+    // 会把「手机版」误判成「桌面版」,布局跟着翻,放大后整页就拖不动了。
+    const isMobile = window.matchMedia("(max-width: 768px)").matches;
     // 检测是否为移动端浏览器
     const isMobileBrowser = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
     // 检测URL参数是否包含h5模式
@@ -47,8 +49,8 @@ const useH5Mode = () => {
 
   useEffect(() => {
     const checkH5Mode = () => {
-      // 检测移动设备或小屏幕
-      const isMobile = window.innerWidth <= 768;
+      // 同上:读布局视口,不受双指缩放影响
+      const isMobile = window.matchMedia("(max-width: 768px)").matches;
       // 检测是否为移动端浏览器
       const isMobileBrowser = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
       // 检测URL参数是否包含h5模式

@@ -72,8 +72,10 @@
         background-color: #ffffff;
         color: #000000;
         transition: background-color 0.2s ease, color 0.2s ease;
-        /* 禁用弹性滚动 */
-        overscroll-behavior: none;
+        /* 只锁横向:整页不再能左右晃,但上下保持浏览器原生惯性滚动。
+           以前这里是 overscroll-behavior: none,在部分安卓/微信内置浏览器里会把整页的
+           原生滑动一起关掉 —— 表现就是「页面拖不动,只有里面某个列表能滑」。 */
+        overflow-x: hidden;
         -webkit-overflow-scrolling: touch;
       }
       
@@ -86,8 +88,7 @@
       #root {
         min-height: 100vh;
         background-color: inherit;
-        /* 确保根元素也禁用弹性滚动 */
-        overscroll-behavior: none;
+        overflow-x: hidden;
       }
 
       /* 使用动态视口单位，避免移动端地址栏导致的额外滚动 */
@@ -108,8 +109,7 @@
       /* 确保在主题切换时平滑过渡 */
       html {
         transition: color-scheme 0.2s ease;
-        /* 禁用整个页面的弹性滚动 */
-        overscroll-behavior: none;
+        overflow-x: hidden;
       }
       
       /* 防止布局切换时的闪屏 */
@@ -129,16 +129,13 @@
         background-color: #000000;
       }
             
-      /* 移动端滚动优化 */
+      /* 移动端滚动优化
+         【这里不能再写 overscroll-behavior: none】它对 html/body 的作用在部分安卓浏览器
+         和微信内置浏览器里是把整页的原生滑动一起关掉,页面就「拖不动」了。
+         只保留 iOS 惯性滚动,横向溢出照样由 overflow-x: hidden 挡住。 */
       @media (max-width: 768px) {
         html, body {
-          overscroll-behavior: none;
           -webkit-overflow-scrolling: touch;
-        }
-        
-        /* 确保固定定位的元素不受滚动影响 */
-        .fixed {
-          overscroll-behavior: none;
         }
       }
     </style>
@@ -153,7 +150,7 @@
     />
     <meta
       key="viewport"
-      content="viewport-fit=cover, width=device-width, initial-scale=1.0, user-scalable=no"
+      content="viewport-fit=cover, width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes"
       name="viewport"
     />
     <link href="/favicon.ico" rel="icon" />
