@@ -1,7 +1,12 @@
 <!doctype html>
-<html lang="en">
+<!-- lang 必须是 zh-CN:以前写的是 en,浏览器以为这是英文页面,于是自动「翻译成中文」——
+     翻译会把 136ms 改写成 136毫秒,还会把 CPU 之类的词改掉。用户看到的就是「刷新多少次都是毫秒」,
+     因为改的压根不是我们的代码,是浏览器翻译插进来的。
+     notranslate 再上一道保险:面板全是中文,任何情况下都不需要翻译。 -->
+<html lang="zh-CN" translate="no">
   <head>
     <meta charset="UTF-8" />
+    <meta name="google" content="notranslate" />
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     
     <title>EAP</title>
