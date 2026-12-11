@@ -24,6 +24,7 @@ import {
   setLineSpeed,
   getLineSpeeds,
   getLineStats,
+  getMonitorOverview,
   updateLanding,
   deleteLanding,
 } from "@/api";
@@ -89,6 +90,11 @@ export default function RelayPage() {
   const [lineStats, setLineStats] = useState<Record<string, { used: number; createdAt: number }>>({});
   // 按机器累加的中转已用流量:直接在这里加,避免再靠 key 拼串去查(踩过一次,查不到就是 0)
   const [nodeRelayUsed, setNodeRelayUsed] = useState<Record<string, number>>({});
+
+  // 每台机器「本计费周期」的流量:和中转机卡片上那个「累计」完全同一个口径
+  // (monitor_metric 按机器自己的重置日汇总,双向 = 收 + 发)。
+  // 搭中转选前置机时用它判断「这台机器还剩多少流量」,决定新落地往哪台放。
+  const [nodeCycle, setNodeCycle] = useState<Record<number, { used: number; quota: number | null; resetDay: number | null }>>({});
 
   // 分组折叠状态:key = 中转机 id,默认全部收起(页面上一眼看到每台机器几条线 + 累计流量)
   const [expandedNodes, setExpandedNodes] = useState<Record<number, boolean>>({});
@@ -163,6 +169,23 @@ export default function RelayPage() {
       }
       if (sp.code === 0) setSpeedRules(sp.data || []);
       if (ld.code === 0) setLandings(ld.data || []);
+      // 本计费周期流量(和中转机卡片同一个口径):失败不影响主列表,下拉里就只显示条数
+      getMonitorOverview().then((r: any) => {
+        if (r.code === 0) {
+          const m: Record<number, { used: number; quota: number | null; resetDay: number | null }> = {};
+          (r.data || []).forEach((x: any) => {
+            const rx = Number(x.cycleRx || 0);
+            const tx = Number(x.cycleTx || 0);
+            m[Number(x.id)] = {
+              // 双向:收 + 发,和卡片「累计 ↑↓」两个数字相加一致
+              used: rx + tx,
+              quota: x.quotaGb ? Number(x.quotaGb) * 1024 ** 3 : null,
+              resetDay: x.resetDay == null ? null : Number(x.resetDay),
+            };
+          });
+          setNodeCycle(m);
+        }
+      }).catch(() => {});
       // 线路限速:和落地一起刷,失败不影响主列表
       getLineStats().then((r: any) => {
         if (r.code === 0) {
@@ -925,7 +948,25 @@ export default function RelayPage() {
               selectedKeys={landingForm.nodeId ? [String(landingForm.nodeId)] : []}
               onSelectionChange={(k) => setLandingForm({ ...landingForm, nodeId: Number(Array.from(k)[0]) })}
             >
-              {nodes.map((n) => (<SelectItem key={n.id}>{n.name}</SelectItem>))}
+              {nodes.map((n) => {
+                // 「N 条」= 这台机器直连 + 中转的线路总数(和后端 lineTotal 同口径)
+                const total = Number((n as any).lineTotal ?? 0);
+                const cyc = nodeCycle[n.id];
+                // 有额度给「已用/额度」,一眼看出还剩多少;没设额度就只给已用
+                const flow = cyc
+                  ? (cyc.quota ? `${fmtUsed(cyc.used)}/${fmtUsed(cyc.quota)}` : fmtUsed(cyc.used))
+                  : "—";
+                return (
+                  <SelectItem key={n.id} textValue={n.name}>
+                    <span className="flex w-full items-center justify-between gap-3">
+                      <span>{n.name}</span>
+                      <span className="shrink-0 text-xs text-default-400">
+                        {total} 条 · 本周期 {flow}
+                      </span>
+                    </span>
+                  </SelectItem>
+                );
+              })}
             </Select>
             <div className="flex items-center gap-2 flex-wrap">
               <Button size="sm" variant="flat" color="secondary" isLoading={landingTestLoading} onPress={handleLandingTest}>
@@ -955,7 +996,25 @@ export default function RelayPage() {
               selectedKeys={buildForm.nodeId ? [String(buildForm.nodeId)] : []}
               onSelectionChange={(k) => { setBuildForm({ ...buildForm, nodeId: Number(Array.from(k)[0]) }); setTestResult(null); }}
             >
-              {nodes.map((n) => (<SelectItem key={n.id}>{n.name}</SelectItem>))}
+              {nodes.map((n) => {
+                // 「N 条」= 这台机器直连 + 中转的线路总数(和后端 lineTotal 同口径)
+                const total = Number((n as any).lineTotal ?? 0);
+                const cyc = nodeCycle[n.id];
+                // 有额度给「已用/额度」,一眼看出还剩多少;没设额度就只给已用
+                const flow = cyc
+                  ? (cyc.quota ? `${fmtUsed(cyc.used)}/${fmtUsed(cyc.quota)}` : fmtUsed(cyc.used))
+                  : "—";
+                return (
+                  <SelectItem key={n.id} textValue={n.name}>
+                    <span className="flex w-full items-center justify-between gap-3">
+                      <span>{n.name}</span>
+                      <span className="shrink-0 text-xs text-default-400">
+                        {total} 条 · 本周期 {flow}
+                      </span>
+                    </span>
+                  </SelectItem>
+                );
+              })}
             </Select>
             <Input
               label="落地名称(自己起)"
