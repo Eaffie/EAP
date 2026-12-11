@@ -26,15 +26,31 @@ ENV LC_ALL=en_US.UTF-8
 
 # Ubuntu 24.04 起源配置在 /etc/apt/sources.list.d/ubuntu.sources(deb822),老的 sources.list 只剩注释,
 # 只改它等于没换源(2026-11-11 GitHub 构建机解析不了 *.ubuntu.com、连续失败才发现)。两处都换;arm64 走 ports
-RUN for f in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do \
+#
+# 【2026-12-11 加回退】中科大源也会抽风(403 Forbidden / 连接超时),一挂整个后端镜像就构建不出来,
+# 前端能推、后端推不上,面板就一直是旧后端。所以先把原始源备份下来:
+# 换源安装失败就恢复官方源再试一次,任意一次成功即可;两次都失败才真报错。
+RUN set -eux; \
+    for f in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do \
+        if [ -f "$f" ]; then cp "$f" "$f.eapbak"; fi; \
+    done; \
+    for f in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do \
         if [ -f "$f" ]; then sed -i -e 's#http://archive.ubuntu.com#http://mirrors.ustc.edu.cn#g' \
             -e 's#http://security.ubuntu.com#http://mirrors.ustc.edu.cn#g' \
             -e 's#http://ports.ubuntu.com#http://mirrors.ustc.edu.cn#g' "$f"; fi; \
-    done \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends fontconfig fonts-dejavu \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
+    done; \
+    if apt-get update && apt-get install -y --no-install-recommends fontconfig fonts-dejavu; then \
+        echo "== EAP: 中科大源安装成功 =="; \
+    else \
+        echo "== EAP: 中科大源不可用,恢复官方源重试 =="; \
+        for f in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do \
+            if [ -f "$f.eapbak" ]; then cp "$f.eapbak" "$f"; rm -f "$f.eapbak"; fi; \
+        done; \
+        apt-get update; \
+        apt-get install -y --no-install-recommends fontconfig fonts-dejavu; \
+    fi; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.eapbak /etc/apt/sources.list.d/ubuntu.sources.eapbak
 
 COPY --from=build /app/target/*.jar app.jar
 EXPOSE 6365
